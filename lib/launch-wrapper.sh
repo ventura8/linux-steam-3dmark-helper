@@ -13,11 +13,24 @@ env_file="$(dirname "$0")/3dmark-helper.env"
 # shellcheck source=/dev/null
 [[ -f $env_file ]] && . "$env_file"
 
-# UL SystemInfo's scan hangs benchmarks ("Collecting System Info") and makes 3DMark
-# block Time Spy under Proton, so keep it off unless `3dmark-helper.sh systeminfo on`
-# set SI_SCAN=on. The app creates app-settings.json with the scan on at first start,
-# so enforce it before every launch.
-if [[ ${SI_SCAN:-off} != on && -n ${STEAM_COMPAT_DATA_PATH:-} ]]; then
+# 3DMark: keep the launcher's CPU instruction-set check patched after Steam updates
+# (lib/chorospatch.py; only on CPUs that really have SSSE3/SSE4.2).
+jar=${STEAM_COMPAT_INSTALL_PATH:+$STEAM_COMPAT_INSTALL_PATH/bin/x64/choros.jar}
+if [[ -n $jar && -f $jar && -f "$(dirname "$0")/3dmark-helper-chorospatch.py" ]] &&
+  grep -qw ssse3 /proc/cpuinfo && grep -qw sse4_2 /proc/cpuinfo; then
+  # stdin -> stdout patcher; a unique temporary file next to the jar, then moved into place
+  if tmp=$(mktemp "$(dirname "$jar")/.choros-XXXXXX.jar"); then
+    if python3 -I "$(dirname "$0")/3dmark-helper-chorospatch.py" <"$jar" >"$tmp" 2>/dev/null; then
+      chmod --reference="$jar" "$tmp" && mv -f "$tmp" "$jar"
+    fi
+    rm -f "$tmp"
+  fi
+fi
+
+# `3dmark-helper.sh systeminfo off` sets SI_SCAN=off: then keep UL SystemInfo's scan off.
+# The app creates app-settings.json with the scan on at first start, so enforce it
+# before every launch.
+if [[ ${SI_SCAN:-on} == off && -n ${STEAM_COMPAT_DATA_PATH:-} ]]; then
   for f in "$STEAM_COMPAT_DATA_PATH"/pfx/drive_c/users/steamuser/AppData/Local/UL/*/app-settings*.json; do
     [[ -f $f ]] || continue
     if [[ ! -s $f ]]; then
