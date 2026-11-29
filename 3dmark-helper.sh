@@ -217,7 +217,8 @@ proton_tool() {
 # ---------- GPU detection ----------
 GPU_VENDORS=""
 detect_gpus() {
-  GPU_VENDORS=$(lspci -nn | grep -iE 'vga|3d controller|display' | grep -oE '\[(10de|1002|8086):' | tr -d '[:' | sort -u | tr '\n' ' ')
+  # no GPU (VM, CI runner) or no lspci: empty list, not an error
+  GPU_VENDORS=$({ lspci -nn 2>/dev/null || true; } | grep -iE 'vga|3d controller|display' | grep -oE '\[(10de|1002|8086):' | tr -d '[:' | sort -u | tr '\n' ' ' || true)
 }
 has_gpu() { [[ " $GPU_VENDORS " == *" $1 "* ]]; }
 nvidia_ver() { nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1; }
@@ -262,7 +263,8 @@ cmd_doctor() {
   ok "desktop profile: $(detect_desktop)"
   ok "$PRETTY_NAME, kernel $(uname -r), desktop ${XDG_CURRENT_DESKTOP:-?} (${XDG_SESSION_TYPE:-?})"
   detect_gpus
-  while read -r l; do ok "GPU: $l"; done < <(lspci | grep -iE 'vga|3d controller|display' | cut -d: -f3-)
+  while read -r l; do ok "GPU: $l"; done < <(lspci 2>/dev/null | grep -iE 'vga|3d controller|display' | cut -d: -f3-)
+  [[ -n $GPU_VENDORS ]] || warn "no GPU found (lspci)"
   info "Drivers / Vulkan"
   dpkg --print-foreign-architectures | grep -qx i386 && ok "i386 architecture enabled" || bad "i386 architecture not enabled (run: $0 deps)"
   for p in libvulkan1:i386 mesa-vulkan-drivers:i386; do
