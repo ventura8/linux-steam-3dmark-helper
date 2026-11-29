@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ### Changed
 
-- The SystemInfo scan now works and `install` turns it on: 3DMark's "CPU does not support SSSE3" check is patched on CPUs that have it (`lib/chorospatch.py`, re-applied by the launch wrapper), and NVAPI/CUDA are disabled for SystemInfo's own processes, which hung the scan on NVIDIA. The launch wrapper ends a scanner still running after 60 s, and hardware monitoring stays off (it never stopped after a run). `systeminfo off` turns the scan off.
+- The SystemInfo scan now works and `install` turns it on: 3DMark's "CPU does not support SSSE3" check is patched on CPUs that have it (`lib/chorospatch.py`, re-applied by the launch wrapper), SystemInfo's programs get Wine's DirectDraw and Proton's CUDA switched off (they deadlocked or hung the scan during runs), and on NVIDIA a `dxvk.conf` in `C:\windows` lets the scanner see the real GPU instead of "Generic VGA". Hardware monitoring stays off (it never stopped after a run). `systeminfo off` turns the scan off.
 - README badges: CI, release, downloads, quality gate, license.
 
 ### Added

@@ -1064,12 +1064,33 @@ si_fix_prefix() {
   local lib
   lib=$($W get "$sys" "$SI_TYPELIB\\win32" @ 2>/dev/null || true)
   [[ -n $lib ]] && $W set "$sys" "$SI_TYPELIB\\win64" @ "$lib"
-  # With NVAPI on (NVIDIA launch options), SystemInfo's GPU probe hangs the scan:
-  # SystemInfo's own processes get no NVAPI or CUDA (Wine's per-app DLL overrides).
-  local exe dll
+  # SystemInfo's scanner is started by its service with the Windows system environment
+  # only, so Proton's settings don't reach it:
+  # - it gets Wine's own DirectDraw, which (via wined3d) deadlocks on the loader lock
+  #   while a game runs, so the scan before a benchmark never finishes: off;
+  # - CUDA (Proton's nvcuda) hangs the 32-bit scanner: off;
+  # - DXVK hides an NVIDIA GPU unless DXVK_ENABLE_NVAPI=1, so NVAPI finds none and UL
+  #   shows "Generic VGA". The scanner runs from C:\windows, so a dxvk.conf there
+  #   (dxgi.hideNvidiaGpu = False) reaches it and nothing else; NVAPI is allowed for the
+  #   scanner programs only (the service gets none).
+  local exe dll conf="$pfx/drive_c/windows/dxvk.conf" nv=""
+  detect_gpus
+  if has_gpu 10de; then
+    nv="native,builtin"
+    printf '%s\n' '# linux-steam-3dmark-helper: SystemInfo (started from C:\windows) sees the NVIDIA GPU' \
+      'dxgi.hideNvidiaGpu = False' >"$conf"
+  elif grep -qs linux-steam-3dmark-helper "$conf"; then
+    rm -f "$conf"
+  fi
   for exe in "${SI_EXES[@]}"; do
-    for dll in nvapi nvapi64 nvcuda; do
+    for dll in ddraw nvcuda; do
       WINEREG_VALUE="" $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" -
+    done
+    for dll in nvapi nvapi64; do
+      case $exe in
+        FMSIScan.exe | EasyFMSI.exe) WINEREG_VALUE=$nv $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" - ;;
+        *) WINEREG_VALUE="" $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" - ;;
+      esac
     done
   done
   ok "$(app_name "$id"): SystemInfo service made reachable"

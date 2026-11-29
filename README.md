@@ -132,11 +132,11 @@ The helper mirrors the classes to the 64-bit view, sets RpcSs to auto-start, add
 The scan itself (hardware details in every result) needed two more fixes:
 
 1. The CPUID SDK inside SystemInfo needs a kernel driver (`cpuz165.sys`) that Wine can't run, so the scan lists no CPU instruction sets, and 3DMark blocked Time Spy and Night Raid with "Your CPU does not support SSSE3". On a CPU that does have SSSE3/SSE4.2 (checked in `/proc/cpuinfo`), the helper turns that one check in 3DMark's launcher (`choros.jar`) into a pass; the launch wrapper re-applies it after Steam updates.
-2. With NVIDIA's NVAPI/CUDA visible (`DXVK_ENABLE_NVAPI=1`, used for NVIDIA tests), the 32-bit scanner hangs probing the GPU and 3DMark gives up after 90 s. SystemInfo's own processes get NVAPI and CUDA switched off (per-app DLL overrides); 3DMark keeps them.
+2. SystemInfo's scanner is started by its service with only the Windows system environment, so Proton's settings never reach it. It then used Wine's own DirectDraw, which deadlocks while a game runs (the scan before a benchmark never finished), Proton's CUDA library hung it, and DXVK hid the NVIDIA GPU from it. The helper switches DirectDraw and CUDA off for SystemInfo's programs and, on NVIDIA, puts a `dxvk.conf` (`dxgi.hideNvidiaGpu = False`) in `C:\windows`, the folder the scanner runs from, with NVAPI allowed for the scanner only. Results now carry the full system info (CPU, GPU name and IDs via GPU-Z, NVAPI and DXGI); UL still lists the GPU as "Generic VGA" (its server decides; Wine reports driver 35.0.99.9999 and subsystem ID 0).
 
-Two safety nets remain, because the 32-bit scanner still hangs now and then under Proton: the launch wrapper ends a scanner that runs longer than 60 s (the benchmark then carries on, that result just has less system info), and hardware monitoring stays off (its process never stops after a run, so the run never finished).
+Hardware monitoring stays off: under Proton its process never stops after a run, so the run never finished.
 
-So `install` now turns the scan **on**: Time Spy runs with the scan included (laptop, RTX 3080 Laptop, 2026-11-29: 8,646; unattended with the safety nets: 8,339) and the result shows the full system info. `systeminfo off` switches it off again.
+So `install` now turns the scan **on**: Time Spy runs with the scan included (laptop, RTX 3080 Laptop, 2026-11-29: 8,646; unattended: 8,339) and the result shows the full system info. `systeminfo off` switches it off again.
 
 ## Desktop support (GNOME, XFCE, KDE Plasma, LXQt)
 
@@ -166,10 +166,10 @@ Your **sudo password**, your **Steam login** and accepting each app's **EULA** i
   | KDE Plasma (Kubuntu) | Meta+PgDn | Meta+PgUp | Alt+F4 | Meta+drag |
   | LXQt (Lubuntu, Openbox) | Alt+Space menu | Alt+Space → Maximize | Alt+F4 | Alt+drag |
 - **"Your CPU does not support SSSE3" on Time Spy / Night Raid** → the launcher patch is missing (new 3DMark version?): `./3dmark-helper.sh systeminfo on` re-applies it; `systeminfo off` avoids the check.
-- **Log shows `xml parsing error: Content is not allowed in prolog` / `addAchievement` errors after a run** → harmless: the result was uploaded, but UL doesn't validate Proton results, so 3DMark gets no validation back. On 3dmark.com (signed in) such results are hidden with "Time measurement data not available", "Graphics card is not recognized" (SystemInfo sees "Generic VGA") and "Graphics driver is not approved" (Wine reports driver 35.0.99.9999). Scores are still saved locally and in your account; the helper does not fake hardware or driver data to get them validated.
+- **Log shows `xml parsing error: Content is not allowed in prolog` / `addAchievement` errors after a run** → harmless: the result was uploaded, but UL doesn't validate Proton results, so 3DMark gets no validation back. On 3dmark.com (signed in) such results are hidden with "Time measurement data not available", "Graphics card is not recognized" (SystemInfo reports the real GPU and its IDs, but UL lists it as "Generic VGA") and "Graphics driver is not approved" (Wine reports driver 35.0.99.9999). Scores are still saved locally and in your account; the helper does not fake hardware or driver data to get them validated.
 - **3DMark 11: "SystemInfo initialization failed"** → `./3dmark-helper.sh systeminfo fix`.
 - **App still "running" in Steam after closing / next launch says another session is running** → old launch options without the wrapper: `./3dmark-helper.sh setup <app>`. Steam allows one running app per account across all your PCs.
-- **Benchmark stuck on "Collecting System Info" / "timed out after 90 seconds" in the log** → re-run `./3dmark-helper.sh systeminfo on` (keeps NVAPI/CUDA away from the scanner), or `systeminfo off`.
+- **Benchmark stuck on "Collecting System Info" / "timed out after 90 seconds" in the log** → re-run `./3dmark-helper.sh systeminfo on` (keeps CUDA away from the scanner), or `systeminfo off`.
 - **Long tests fail with `IDXGISwapChain::Present failed [0X87A0001]` or hang (GPU 0 %)** → the screen went idle/blank mid-run and the window counts as occluded. Stay at the machine, or for unattended runs on GNOME: `gnome-session-inhibit --inhibit idle sleep 3h &`.
 - **Steel Nomad "No result produced"** → you are on Proton 10: `./3dmark-helper.sh setup 3dmark` (Experimental).
 - **Steam starts but no window (headless / VNC)** → `./3dmark-helper.sh headless`; permanent: HDMI dummy plug or kernel arg `video=HDMI-A-1:1920x1080@60e`.
