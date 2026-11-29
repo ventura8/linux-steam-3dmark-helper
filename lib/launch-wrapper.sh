@@ -47,7 +47,7 @@ done
 # PCMark 10's prefix-local Wine Mono mirrors Proton's; drop it if Proton replaced that Wine
 # Mono (Wine then uses Proton's own; `3dmark-helper.sh prefix pcmark10` rebuilds it)
 m=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/mono/mono-2.0}
-if [[ -n $m && -f $m/.source && ! -d $(cat "$m/.source") ]]; then rm -rf "$m"; fi
+if [[ -n $m && -f $m/.source && ! -d $(head -1 "$m/.source") ]]; then rm -rf "$m"; fi
 
 # shellcheck disable=SC2086
 ${GAMESCOPE:-} "$@" &
