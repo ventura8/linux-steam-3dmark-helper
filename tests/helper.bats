@@ -151,3 +151,33 @@ setup() {
   run cat "$d/app-settings.json"
   [ "$output" = '[{"SCAN_SYSTEM_INFO":false},{"HARDWARE_MONITORING":false}]' ]
 }
+
+@test "launch wrapper writes scan-off settings into PCMark's empty settings file" {
+  d="$TMP/compat/pfx/drive_c/users/steamuser/AppData/Local/UL/PCMark 10"
+  mkdir -p "$d"
+  : >"$d/app-settings-v2.3.2912 s64.json"
+  STEAM_COMPAT_DATA_PATH="$TMP/compat" bash "$ROOT/lib/launch-wrapper.sh" true
+  run python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s[0]["SCAN_SYSTEM_INFO"], s[1]["HARDWARE_MONITORING"])' "$d/app-settings-v2.3.2912 s64.json"
+  [ "$output" = "False False" ]
+}
+
+@test "PCMark Media Foundation wrappers forward every listed export" {
+  for n in mfplat mf userenv; do
+    run python3 -I "$ROOT/lib/peexports.py" "$ROOT/compat/$n/$n.dll"
+    [ "$status" -eq 0 ]
+    while read -r e; do [[ $output == *"$e"* ]]; done <"$ROOT/compat/$n/exports.txt"
+  done
+}
+
+@test "Wine Mono patch: CloseMainWindow's TerminateProcess(-2) becomes 0, Kill's -1 stays" {
+  run python3 -I -c '
+import sys; sys.path.insert(0, sys.argv[1]); import monopatch
+tok = b"\x84\x05\x00\x06"
+il = b"\x00" * 8 + b"\x15\x28" + tok + b"\x00" * 8 + b"\x06\x1f\xfe\x28" + tok + b"\x00"
+out = monopatch.patch_system_dll(il)
+assert b"\x15\x28" + tok in out          # Kill untouched
+assert b"\x16\x00\x28" + tok in out      # CloseMainWindow fixed
+assert b"\x1f\xfe\x28" + tok not in out
+print("ok")' "$ROOT/lib"
+  [ "$output" = ok ]
+}

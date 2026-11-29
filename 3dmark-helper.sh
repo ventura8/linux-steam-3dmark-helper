@@ -587,9 +587,14 @@ prefix_proton_version() {
   cat "$p/../version" 2>/dev/null
 }
 # prefix format, e.g. 10.1000-105 (Proton 10) / 11.0-100 (Experimental, 11-based)
-tool_version() {
+proton_dir() {
   local d="$STEAM_ROOT/steamapps/common/Proton 10.0"
   [[ $(proton_tool) == proton_experimental ]] && d="$STEAM_ROOT/steamapps/common/Proton - Experimental"
+  echo "$d"
+}
+tool_version() {
+  local d
+  d=$(proton_dir)
   sed -n 's/^CURRENT_PREFIX_VERSION="\(.*\)"/\1/p' "$d/proton" 2>/dev/null | head -1
 }
 # wineserver pid serving this app's prefix (if any)
@@ -731,7 +736,120 @@ cmd_prefix() {
   verbs=$(app_verbs "$id")
   for v in $verbs; do has_override "$id" "$v" || install_dll "$id" "$v"; done
   for v in $verbs; do has_override "$id" "$v" || die "$v override missing after install ($(app_name "$id"))"; done
+  [[ $id == "$APP_PCMARK10" ]] && pcmark_video_fix "$id"
   ok "$(app_name "$id") prefix ready ($(prefix_proton_version "$id"), native ${verbs// /, })"
+}
+
+# ---------- PCMark 10 under Proton (Video Conferencing, Web Browsing) ----------
+# The workload builds a Media Foundation topology source -> tee -> face detect / H.264
+# encoder -> its own sinks. Under Proton (Experimental 11, 2026-11) that hits a chain of
+# Wine gaps, filled by two small wrapper DLLs (compat/, MinGW, source in the repo) that
+# forward everything else to Proton's own DLLs (copied next to them as *_wine.dll):
+#  mfplat.dll: MFCreateVideoMediaTypeFromBitMapInfoHeaderEx (a stub that aborts the
+#    encoder thread); MEUpdatedStream for a stream never announced -> MENewStream (Wine's
+#    session only subscribes to new streams).
+#  mf.dll: topology loader fixes for tee nodes (type from upstream, outputs >= 1), tee
+#    nodes swapped for a 1-in/N-out transform (Wine's session has no tee support), encoder
+#    input type re-applied after the loader, IQualProp frame statistics (stubs in Wine).
+#  userenv.dll (Web Browsing): DeriveAppContainerSidFromAppContainerName reports "not
+#    supported" instead of being missing, so the bundled Chromium starts without an
+#    AppContainer (Wine has none) instead of dying on a delay-load exception; Chromium
+#    policies turn its AppContainer sandboxes off, and a prefix-local Wine Mono with
+#    Process.CloseMainWindow() fixed (lib/monopatch.py) lets Chromium close with 0, not -2.
+# Wine's H.264 encoder (mfh264enc) also needs a GStreamer H.264 encoder; Proton ships none.
+# openh264enc built for GStreamer 1.22 (Proton's version) comes from Debian 12, pinned by
+# SHA-256; its libopenh264 dependency is pointed at the copy next to it ($ORIGIN).
+# Only PCMark 10's prefix gets the DLL overrides.
+MF_WRAPPERS=(mfplat mf userenv)
+GST_DEBS=(
+  "https://deb.debian.org/debian/pool/main/g/gst-plugins-bad1.0/gstreamer1.0-plugins-bad_1.22.0-4+deb12u7_amd64.deb bc9b5680cd0625dee5dbd39641ce181f6a7937c1e7578692ca8c228e2b43251e"
+  "https://deb.debian.org/debian/pool/main/o/openh264/libopenh264-7_2.3.1+dfsg-3+deb12u2_amd64.deb d453c4d81b7b3ff14663da75471250a4894543ae5ab5e902e225aca56aec56e8"
+)
+gst_dir() { echo "$STEAM_ROOT/3dmark-helper-gst"; }
+
+install_gst_openh264() {
+  local d t u h f
+  d=$(gst_dir)
+  [[ -f $d/libgstopenh264.so && -f $d/oh264.so ]] && return 0
+  t=$(mktemp -d)
+  for u in "${GST_DEBS[@]}"; do
+    read -r u h <<<"$u"
+    f=$(fetch "$u" "$h") || {
+      rm -rf "$t"
+      warn "download failed: $u"
+      return 1
+    }
+    dpkg-deb -x "$f" "$t/x"
+  done
+  mkdir -p "$d"
+  cp -L "$t/x/usr/lib/x86_64-linux-gnu/libopenh264.so.7" "$d/oh264.so"
+  # point the plugin's DT_NEEDED at the copy next to it: glibc expands $ORIGIN in
+  # DT_NEEDED, and the new name has the same length, so this is an in-place edit
+  python3 -I - "$t/x/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstopenh264.so" "$d/libgstopenh264.so" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+old, new = b"libopenh264.so.7\0", b"$ORIGIN/oh264.so\0"
+assert len(old) == len(new) and data.count(old) == 1, "unexpected libgstopenh264.so"
+open(sys.argv[2], "wb").write(data.replace(old, new))
+PY
+  rm -rf "$t"
+}
+
+# the launch wrapper exports this for every app; it only adds an encoder plugin
+set_env_line() { # KEY VALUE
+  local envf="$STEAM_ROOT/3dmark-helper.env"
+  touch "$envf"
+  sed -i "/^export $1=/d" "$envf"
+  echo "export $1=\"$2\"" >>"$envf"
+}
+
+pcmark_video_fix() {
+  local id=$1 pfx s32 wine_dir n extra ok_all=1
+  pfx=$(app_prefix "$id") || return 0
+  s32="$pfx/drive_c/windows/system32"
+  wine_dir="$(proton_dir)/files/lib/wine/x86_64-windows"
+  for n in "${MF_WRAPPERS[@]}"; do
+    [[ -f $wine_dir/$n.dll ]] || {
+      warn "Proton's $n.dll not found: PCMark 10 Video Conferencing not fixed"
+      return 0
+    }
+    # never shadow an export we do not forward (a newer Proton may add some)
+    extra=$(comm -23 <(python3 -I "$HERE/lib/peexports.py" "$wine_dir/$n.dll" | sort) \
+      <(python3 -I "$HERE/lib/peexports.py" "$HERE/compat/$n/$n.dll" | sort))
+    if [[ -n $extra ]]; then
+      warn "this Proton's $n.dll has exports the PCMark wrapper lacks ($(echo "$extra" | tr "\n" " " | head -c 80)…)"
+      ok_all=0
+    fi
+  done
+  if ((ok_all)); then
+    for n in "${MF_WRAPPERS[@]}"; do
+      install -m644 "$HERE/compat/$n/$n.dll" "$STEAM_ROOT/3dmark-helper-$n.dll"
+      rm -f "$s32/$n.dll" # Proton's link to its builtin; Proton restores it on prefix upgrades
+      install -m644 "$STEAM_ROOT/3dmark-helper-$n.dll" "$s32/$n.dll"
+      install -m644 "$wine_dir/$n.dll" "$s32/${n}_wine.dll"
+      reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' "$n" native,builtin
+    done
+  else
+    warn "PCMark 10 Video Conferencing wrappers not installed (update linux-steam-3dmark-helper)"
+  fi
+  install_gst_openh264 && set_env_line GST_PLUGIN_PATH_1_0 "$(gst_dir)"
+  # Web Browsing: Wine Mono's Process.CloseMainWindow() kills with exit code -2
+  local mono
+  mono=$(find "$(proton_dir)/files/share/wine/mono" -maxdepth 1 -name 'wine-mono-*' -type d 2>/dev/null | sort -V | tail -1)
+  if [[ -n $mono ]] && python3 -I "$HERE/lib/monopatch.py" "$mono" "$pfx/drive_c/windows/mono/mono-2.0" >/dev/null; then
+    :
+  else
+    warn "could not prepare Wine Mono for PCMark 10 (Web Browsing will report exit code -2)"
+  fi
+  # Web Browsing: Chromium's network/audio/renderer sandboxes need AppContainers (not in Wine)
+  local k v
+  for k in 'Software\Policies\Chromium' 'Software\Policies\Google\Chrome'; do
+    for v in NetworkServiceSandboxEnabled AudioSandboxEnabled RendererAppContainerEnabled; do
+      reg_set "$pfx/system.reg" "$k" "$v" dword:00000000
+    done
+  done
+  ((ok_all)) && ok "PCMark 10: Media Foundation, H.264 encoder and Chromium fixes installed"
+  return 0
 }
 
 # Fetch the CD key without asking: read it from Steam's CD-key dialog (OCR locates the

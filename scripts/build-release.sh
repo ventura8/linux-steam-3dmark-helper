@@ -6,7 +6,7 @@ version=$(tr -d '[:space:]' <VERSION)
 name="linux-steam-3dmark-helper-$version"
 rm -rf dist && mkdir -p "dist/$name"
 # only tracked, shippable files (no tests, CI config or dev tooling)
-git ls-files -z -- 3dmark-helper.sh lib VERSION LICENSE README.md ARCHITECTURE.md CHANGELOG.md \
+git ls-files -z -- 3dmark-helper.sh lib compat VERSION LICENSE README.md ARCHITECTURE.md CHANGELOG.md \
   CONTRIBUTING.md SECURITY.md docs |
   tar --null -T - -cf - | tar -xf - -C "dist/$name"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' --mtime="@${SOURCE_DATE_EPOCH:-0}" \
