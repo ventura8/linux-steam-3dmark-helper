@@ -44,7 +44,6 @@ jobs:
         with:
           files: |
             dist/*.tar.gz
-            dist/3dmark-helper.sh
             dist/SHA256SUMS
           body_path: docs/releases/${{ github.ref_name }}.md
           generate_release_notes: false

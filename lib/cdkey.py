@@ -45,7 +45,17 @@ def clipboard():
 def set_clipboard(text):
     for cmd in (["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
         try:
-            subprocess.run(cmd, input=text, text=True, timeout=5, check=True)
+            # xclip stays alive to serve the selection: detach it from our stdout/stderr,
+            # or a caller capturing our output ($(cdkey.py ...)) waits for it forever
+            subprocess.run(
+                cmd,
+                input=text,
+                text=True,
+                timeout=5,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             return
         except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             pass

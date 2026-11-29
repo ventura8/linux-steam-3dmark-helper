@@ -532,15 +532,15 @@ cdkey_prompt_pending() {
 
 # Steam shows the CD key on launch until "Don't show me this again" is ticked; it blocks
 # the launch. Handled automatically (and the key is kept); if OCR fails, one click by the user.
-LAUNCH_KEY=""
+LAUNCH_KEY="" LAUNCH_KEY_APP=""
 handle_cdkey_prompt() {
   local id=$1 sc=steam k
   case $STEAM_KIND in snap) sc="snap run steam" ;; flatpak) sc="flatpak run com.valvesoftware.Steam" ;; esac
   if command -v tesseract &>/dev/null && k=$(python3 -I "$HERE/lib/cdkey.py" "$id" --no-open --steam-cmd "$sc" --timeout 60 2>/dev/null); then
-    LAUNCH_KEY=$k
+    LAUNCH_KEY=$k LAUNCH_KEY_APP=$id
   else
     warn "Steam shows your $(app_name "$id") CD key: click the key once, tick \"Don't show me this again\", then Close." >&2
-    k=$(wait_clipboard_key 300) && LAUNCH_KEY=$k
+    k=$(wait_clipboard_key 300) && LAUNCH_KEY=$k LAUNCH_KEY_APP=$id
   fi
   for _ in $(seq 150); do
     cdkey_prompt_pending "$id" || return 0
@@ -767,14 +767,14 @@ cmd_key() {
     return 0
   }
   ensure_prefix "$id"
-  if has_key "$id"; then
+  local key=${2:-} # an explicit key always replaces the registered one
+  if [[ -z $key ]] && has_key "$id"; then
     ok "$(app_name "$id") key already registered"
     return 0
   fi
-  local key
-  key=${2:-}
   [[ -n $key ]] || key=$(existing_key "$id" || true)
-  [[ -n $key ]] || key=$LAUNCH_KEY
+  # a key captured from a launch prompt belongs to that app only
+  [[ -n $key || $LAUNCH_KEY_APP != "$id" ]] || key=$LAUNCH_KEY
   [[ -n $key ]] || key=$(get_key "$id") || true
   [[ $key =~ ^[0-9A-Z]{2,6}(-[0-9A-Z]{3,6}){3,6}$ ]] || {
     warn "no CD key obtained for $(app_name "$id") — it will open in demo mode"
@@ -921,6 +921,7 @@ cmd_tests() {
     { [[ $started == 1 ]] || [[ $all == "$cur" ]]; } && ((stable >= 6)) && break
     sleep 5
   done
+  ((stable >= 6)) || die "3DMark tests did not finish downloading within 10 h (StateFlags $f): check Steam's Downloads page, then re-run: $0 tests"
   ok "3DMark tests installed: $(find "$(dirname "$m")/common/3DMark/dlc" -mindepth 1 -maxdepth 1 -type d -printf '%f ' 2>/dev/null)"
 }
 

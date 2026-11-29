@@ -38,7 +38,7 @@ if [[ -n $pattern && -n $prefix ]]; then
   while pgrep -f "$pattern" >/dev/null; do sleep 2; done
   sleep 5
   for ws in $(pgrep -f '[w]ineserver'); do
-    if tr '\0' '\n' <"/proc/$ws/environ" 2>/dev/null | grep -q "^WINEPREFIX=$prefix/\?$"; then
+    if tr '\0' '\n' <"/proc/$ws/environ" 2>/dev/null | grep -Fxq -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/"; then
       WINEPREFIX="$prefix" "$(readlink -f "/proc/$ws/exe")" -k 2>/dev/null || true
     fi
   done

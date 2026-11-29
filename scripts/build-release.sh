@@ -9,9 +9,9 @@ rm -rf dist && mkdir -p "dist/$name"
 git ls-files -z -- 3dmark-helper.sh lib VERSION LICENSE README.md ARCHITECTURE.md CHANGELOG.md \
   CONTRIBUTING.md SECURITY.md docs |
   tar --null -T - -cf - | tar -xf - -C "dist/$name"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" \
+tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' --mtime="@${SOURCE_DATE_EPOCH:-0}" \
   -C dist -czf "dist/$name.tar.gz" "$name"
-cp 3dmark-helper.sh "dist/3dmark-helper.sh"
-(cd dist && sha256sum "$name.tar.gz" 3dmark-helper.sh >SHA256SUMS && sha256sum -c SHA256SUMS)
+# the script alone is not shipped: it needs lib/
+(cd dist && sha256sum "$name.tar.gz" >SHA256SUMS && sha256sum -c SHA256SUMS)
 rm -rf "dist/$name"
 ls -l dist

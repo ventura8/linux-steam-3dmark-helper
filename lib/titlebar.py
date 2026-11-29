@@ -70,7 +70,14 @@ def openbox(path):
         apps = ET.SubElement(root, f"{ns}applications")
     for a in apps.findall(f"{ns}application"):
         if a.get("class") == CLASS_GLOB:
-            return False
+            decor = a.find(f"{ns}decor")
+            if decor is not None and (decor.text or "").strip() == "yes":
+                return False
+            if decor is None:
+                decor = ET.SubElement(a, f"{ns}decor")
+            decor.text = "yes"
+            _write(tree, path)
+            return True
     app = ET.SubElement(apps, f"{ns}application", {"class": CLASS_GLOB})
     ET.SubElement(app, f"{ns}decor").text = "yes"
     _write(tree, path)
