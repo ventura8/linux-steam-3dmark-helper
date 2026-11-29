@@ -68,9 +68,13 @@ static UINT WINAPI firmware_table(DWORD provider, DWORD id, void *buffer, DWORD 
             len = GetFileSize(file, NULL);
             if (len != INVALID_FILE_SIZE && len > 8)
             {
-                if (buffer && size >= len) ReadFile(file, buffer, len, &got, NULL);
+                if (buffer && size >= len && (!ReadFile(file, buffer, len, &got, NULL) || got != len))
+                {
+                    CloseHandle(file);
+                    return wine_firmware_table(provider, id, buffer, size); /* incomplete read */
+                }
                 CloseHandle(file);
-                return len; /* the size needed, as on Windows */
+                return len; /* the size needed (or copied), as on Windows */
             }
             CloseHandle(file);
         }

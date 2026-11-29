@@ -52,7 +52,8 @@ PY
 # --- wine-nvml, 32-bit ---
 nv="$work/wine-nvml"
 [[ -d $nv/.git ]] || git clone -q --depth 1 -b "$NVML_TAG" "$NVML_REPO" "$nv"
-git -C "$nv" checkout -q -- src
+git -C "$nv" fetch -q --depth 1 origin tag "$NVML_TAG"
+git -C "$nv" checkout -q -f "$NVML_TAG"
 (cd "$nv/src" && ./make_nvml >/dev/null)
 gcc -m32 -shared -fPIC -O2 -DWINE_UNIX_LIB -I"$nv/src" -I"$obj/include" -I"$src/include" \
   "$nv/src/nvml_unixlib.c" -o "$here/compat/wine-nvml/nvml.so" -ldl

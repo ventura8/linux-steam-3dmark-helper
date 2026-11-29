@@ -1,5 +1,5 @@
 diff --git a/dlls/wbemprox/builtin.c b/dlls/wbemprox/builtin.c
-index 71f12cc..b463a56 100644
+index 71f12cc..249a54b 100644
 --- a/dlls/wbemprox/builtin.c
 +++ b/dlls/wbemprox/builtin.c
 @@ -353,17 +353,21 @@ static const struct column col_physicalmedia[] =
@@ -88,7 +88,7 @@ index 71f12cc..b463a56 100644
  #define RSMB (('R' << 24) | ('S' << 16) | ('M' << 8) | 'B')
  
  static const struct smbios_header *find_smbios_entry( enum smbios_type type, unsigned int index,
-@@ -3485,28 +3520,115 @@ static enum fill_status fill_networkadapterconfig( struct table *table, const st
+@@ -3485,28 +3520,116 @@ static enum fill_status fill_networkadapterconfig( struct table *table, const st
      return status;
  }
  
@@ -137,7 +137,7 @@ index 71f12cc..b463a56 100644
      enum fill_status status = FILL_STATUS_UNFILTERED;
 -    UINT row = 0;
 +    const struct smbios_memory_device *dev;
-+    UINT row = 0, len, i, count = 0;
++    UINT row = 0, len, i, count = 0, usable = 0;
 +    char *buf;
  
 -    if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
@@ -173,6 +173,7 @@ index 71f12cc..b463a56 100644
 +        dev = (const struct smbios_memory_device *)find_smbios_entry( SMBIOS_TYPE_MEMORY_DEVICE, i, buf, len );
 +        if (!dev || dev->hdr.length < offsetof(struct smbios_memory_device, attributes) || !dev->size || dev->size == 0xffff)
 +            continue; /* empty slot or unknown size */
++        usable++;
 +
 +        rec = (struct record_physicalmemory *)(table->data + row * sizeof(*rec));
 +        rec->banklabel            = memory_device_string( dev, dev->bank_locator, buf, len );
@@ -196,7 +197,7 @@ index 71f12cc..b463a56 100644
 +    }
 +    free( buf );
 +
-+    if (!row) /* no memory devices in the SMBIOS table */
++    if (!usable) /* no memory devices in the SMBIOS table */
 +    {
 +        rec = (struct record_physicalmemory *)table->data;
 +        rec->banklabel            = wcsdup( L"BANK 0" );

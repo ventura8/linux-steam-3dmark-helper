@@ -1161,7 +1161,7 @@ smbios_table() { # OUTFILE
     rm -rf "$t"
     return 1
   fi
-  python3 -I - "$t/ep" "$t/dmi" "$1" <<'PY'
+  python3 -I - "$t/ep" "$t/dmi" "$t/out" <<'PY'
 import struct, sys
 ep = open(sys.argv[1], "rb").read()
 table = open(sys.argv[2], "rb").read()
@@ -1172,6 +1172,8 @@ else:  # _SM_ (2.x)
 open(sys.argv[3], "wb").write(struct.pack("<BBBBI", 0, major, minor, rev, len(table)) + table)
 PY
   local rc=$?
+  # publish only a complete file, so a failed write is retried next time
+  if ((rc == 0)) && mv -f "$t/out" "$1"; then rc=0; else rc=1; fi
   rm -rf "$t"
   return $rc
 }
