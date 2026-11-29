@@ -41,6 +41,28 @@ if [[ ${SI_SCAN:-on} == off && -n ${STEAM_COMPAT_DATA_PATH:-} ]]; then
     fi
   done
 fi
+# UL SystemInfo (32-bit): keep the helper's wtsapi32 wrapper, patched wbemprox and, on NVIDIA,
+# 32-bit NVML in place; Proton updates replace its own files and prefix upgrades re-link DLLs.
+h=$(dirname "$0")
+w64=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/syswow64}
+if [[ -n $w64 && -f $w64/wtsapi32_wine.dll && -f $h/3dmark-helper-wtsapi32.dll ]]; then
+  for a in "$@"; do
+    p=${a%/proton}/files/lib/wine
+    [[ $a == */proton && -d $p ]] || continue
+    if [[ -f $p/i386-windows/wtsapi32.dll ]] && ! cmp -s "$p/i386-windows/wtsapi32.dll" "$w64/wtsapi32_wine.dll"; then
+      install -m644 "$p/i386-windows/wtsapi32.dll" "$w64/wtsapi32_wine.dll"
+    fi
+    if [[ -f $h/3dmark-helper-nvml.dll ]]; then
+      cmp -s "$h/3dmark-helper-nvml.dll" "$p/i386-windows/nvml.dll" || install -m644 "$h/3dmark-helper-nvml.dll" "$p/i386-windows/nvml.dll"
+      cmp -s "$h/3dmark-helper-nvml.so" "$p/i386-unix/nvml.so" || install -m644 "$h/3dmark-helper-nvml.so" "$p/i386-unix/nvml.so"
+    fi
+  done
+  for f in wtsapi32.dll:wtsapi32.dll wbem/wbemprox.dll:wbemprox.dll nvml.dll:nvml.dll; do
+    dst=$w64/${f%%:*} src=$h/3dmark-helper-${f##*:}
+    [[ -f $src ]] || continue
+    if [[ -L $dst ]] || ! cmp -s "$src" "$dst"; then rm -f "$dst" && install -m644 "$src" "$dst"; fi
+  done
+fi
 # PCMark 10 Video Conferencing: keep the Media Foundation wrappers in place (Proton re-links
 # its own DLLs on prefix upgrades) and their copies of Proton's DLLs current.
 s32=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32}

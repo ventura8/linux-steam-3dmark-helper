@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Rebuild the third-party Wine DLLs that the helper gives UL SystemInfo (LGPL-2.1):
+#   compat/wine/wbemprox.dll      32-bit Wine wbemprox (Proton Experimental's Wine) with
+#                                 compat/wine/wbemprox-physicalmemory.patch applied:
+#                                 Win32_PhysicalMemory lists the real SMBIOS memory devices
+#   compat/wine-nvml/nvml.dll     32-bit wine-nvml (PE side, Wine builtin)
+#   compat/wine-nvml/nvml.so      32-bit wine-nvml (unix side, calls libnvidia-ml.so.1)
+#
+# usage: scripts/build-thirdparty.sh [WORKDIR]   (default: ~/src; ~1 GB, ~10 min)
+# Needs: git, autoconf, flex, bison, gcc-multilib, gcc/g++-mingw-w64-i686 and -x86-64, curl.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+work=${1:-$HOME/src}
+WINE_REPO=https://github.com/ValveSoftware/wine.git
+WINE_COMMIT=4c5e47d409a8012da3c678f09650acef4a7a27a1 # experimental_11.0, Proton Experimental Nov 2026
+NVML_REPO=https://github.com/Saancreed/wine-nvml.git
+NVML_TAG=v0.6
+mkdir -p "$work"
+
+# --- Wine: wbemprox ---
+src="$work/wine-valve" obj="$work/wine-build"
+if [[ ! -d $src/.git ]]; then
+  git clone -q --filter=blob:none -b experimental_11.0 "$WINE_REPO" "$src"
+fi
+git -C "$src" checkout -q "$WINE_COMMIT"
+git -C "$src" checkout -q -- dlls/wbemprox/builtin.c
+git -C "$src" apply "$here/compat/wine/wbemprox-physicalmemory.patch"
+if [[ ! -f $src/configure ]]; then
+  (cd "$src" && tools/make_requests && tools/make_specfiles && autoreconf -fi)
+  (cd "$src/dlls/winevulkan" && python3 ./make_vulkan -x vk.xml -X video.xml)
+fi
+mkdir -p "$obj"
+if [[ ! -f $obj/Makefile ]]; then
+  (cd "$obj" && "$src/configure" --enable-archs=i386,x86_64 --without-x --without-freetype \
+    --without-gstreamer --without-vulkan --without-opengl --without-wayland --without-pulse \
+    --without-alsa --without-cups --without-dbus --without-sane --without-gphoto --without-v4l2 \
+    --without-usb --without-pcap --without-krb5 --without-gssapi --without-netapi --without-oss \
+    --without-udev --without-capi --without-sdl --without-inotify --without-unwind \
+    --without-gnutls --without-fontconfig --without-xinerama >configure.log)
+fi
+make -C "$obj" -j"$(nproc)" dlls/wbemprox/i386-windows/wbemprox.dll tools/wrc/wrc >/dev/null
+# loaded as a native DLL from the prefix (it has no unix part): drop Wine's builtin marker
+python3 -I - "$obj/dlls/wbemprox/i386-windows/wbemprox.dll" "$here/compat/wine/wbemprox.dll" <<'PY'
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+i = d.find(b"Wine builtin DLL")
+if i >= 0:
+    d[i:i + 16] = bytes(16)
+open(sys.argv[2], "wb").write(d)
+PY
+
+# --- wine-nvml, 32-bit ---
+nv="$work/wine-nvml"
+[[ -d $nv/.git ]] || git clone -q --depth 1 -b "$NVML_TAG" "$NVML_REPO" "$nv"
+git -C "$nv" fetch -q --depth 1 origin tag "$NVML_TAG"
+git -C "$nv" checkout -q -f "$NVML_TAG"
+(cd "$nv/src" && ./make_nvml >/dev/null)
+gcc -m32 -shared -fPIC -O2 -DWINE_UNIX_LIB -I"$nv/src" -I"$obj/include" -I"$src/include" \
+  "$nv/src/nvml_unixlib.c" -o "$here/compat/wine-nvml/nvml.so" -ldl
+L="$obj/dlls"
+"$obj/tools/winegcc/winegcc" --wine-objdir="$obj" -b i686-w64-mingw32 -m32 -shared -O2 -nostdinc \
+  -isystem "$(i686-w64-mingw32-gcc -print-file-name=include)" -I"$nv/src" -I"$obj/include" \
+  -I"$src/include" -I"$src/include/msvcrt" "$nv/src/nvml.c" "$nv/src/nvml.spec" \
+  -o "$here/compat/wine-nvml/nvml.dll" -Wl,--wine-builtin \
+  "$L/winecrt0/i386-windows/libwinecrt0.a" "$L/ntdll/i386-windows/libntdll.a" \
+  "$L/kernel32/i386-windows/libkernel32.a" "$L/ucrtbase/i386-windows/libucrtbase.a"
+strip "$here/compat/wine-nvml/nvml.so"
+sha256sum "$here/compat/wine/wbemprox.dll" "$here/compat/wine-nvml/nvml.dll" "$here/compat/wine-nvml/nvml.so"

@@ -225,3 +225,4 @@ __marimo__/
 3dmark-helper-logs-*.tar.gz
 !/lib/
 compat/*/build/
+!compat/wine-nvml/nvml.so
