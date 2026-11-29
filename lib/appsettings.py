@@ -18,13 +18,13 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     path, value = argv[1], argv[2] == "on"
-    with open(path, encoding="utf-8") as f:  # NOSONAR: caller's own path
+    with open(path, encoding="utf-8") as f:
         settings = json.load(f)
     for entry in settings:
         for key in KEYS:
             if key in entry:
                 entry[key] = value
-    with open(path, "w", encoding="utf-8") as f:  # NOSONAR: caller's own path
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, separators=(",", ":"))
     print([(k, e[k]) for e in settings for k in KEYS if k in e])
     return 0

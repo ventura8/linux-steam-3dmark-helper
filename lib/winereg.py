@@ -34,7 +34,7 @@ def esc_str(v):
 
 
 def load(p):
-    with open(p, **TEXT) as f:  # NOSONAR: caller's own path
+    with open(p, **TEXT) as f:
         return f.read().split("\n")
 
 
@@ -160,9 +160,9 @@ def main(a):
         if n:
             bak = path + ".3dmark-helper.bak"
             if not os.path.exists(bak):
-                shutil.copy2(path, bak)  # NOSONAR: caller's own path
+                shutil.copy2(path, bak)
             tmp = path + ".tmp"
-            with open(tmp, "w", **TEXT) as f:  # NOSONAR: caller's own path
+            with open(tmp, "w", **TEXT) as f:
                 f.write("\n".join(lines))
             os.replace(tmp, path)
         print(n)
@@ -185,9 +185,9 @@ def main(a):
         return 0
     bak = path + ".3dmark-helper.bak"
     if not os.path.exists(bak):
-        shutil.copy2(path, bak)  # NOSONAR: caller's own path
+        shutil.copy2(path, bak)
     tmp = path + ".tmp"
-    with open(tmp, "w", **TEXT) as f:  # NOSONAR: caller's own path
+    with open(tmp, "w", **TEXT) as f:
         f.write("\n".join(set_(lines, key, name, value)))
     os.replace(tmp, path)
     return 0
