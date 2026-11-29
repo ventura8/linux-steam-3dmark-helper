@@ -3,6 +3,7 @@
 #   compat/mfplat/mfplat.dll  forwards to mfplat_wine.dll (Proton's mfplat)
 #   compat/mf/mf.dll          forwards to mf_wine.dll     (Proton's mf)
 #   compat/userenv/userenv.dll forwards to userenv_wine.dll (Proton's userenv)
+#   compat/cryptbase/cryptbase.dll forwards to cryptbase_wine.dll (Proton's cryptbase)
 # The DLLs are committed so users need no cross compiler; CI rebuilds them from source.
 # exports.txt in each folder lists what is forwarded (regenerate with lib/peexports.py).
 set -euo pipefail
@@ -34,3 +35,4 @@ build mfplat "MFCreateVideoMediaTypeFromBitMapInfoHeaderEx MFCreateEventQueue" \
   "MFCreateVideoMediaTypeFromSubtype MFGetStrideForBitmapInfoHeader MFCalculateImageSize MFCreateEventQueue MFCreateMediaEvent"
 build mf "MFCreateTopoLoader MFGetService MFCreateMediaSession" "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession"
 build userenv "DeriveAppContainerSidFromAppContainerName" ""
+build cryptbase "" ""

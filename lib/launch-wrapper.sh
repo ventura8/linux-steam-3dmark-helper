@@ -31,7 +31,7 @@ fi
 # PCMark 10 Video Conferencing: keep the Media Foundation wrappers in place (Proton re-links
 # its own DLLs on prefix upgrades) and their copies of Proton's DLLs current.
 s32=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32}
-for n in mfplat mf userenv; do
+for n in mfplat mf userenv cryptbase; do
   [[ -n $s32 && -f $s32/${n}_wine.dll && -f "$(dirname "$0")/3dmark-helper-$n.dll" ]] || continue
   for a in "$@"; do
     w=${a%/proton}/files/lib/wine/x86_64-windows/$n.dll

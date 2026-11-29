@@ -756,11 +756,14 @@ cmd_prefix() {
 #    AppContainer (Wine has none) instead of dying on a delay-load exception; Chromium
 #    policies turn its AppContainer sandboxes off, and a prefix-local Wine Mono with
 #    Process.CloseMainWindow() fixed (lib/monopatch.py) lets Chromium close with 0, not -2.
+#  cryptbase.dll (App Start-up): loaded with Firefox's mozglue.dll; on load it makes
+#    GetProcessMitigationPolicy report "no mitigations" instead of leaving Firefox's struct
+#    uninitialised (Wine stub), which made Firefox turn off native message processing.
 # Wine's H.264 encoder (mfh264enc) also needs a GStreamer H.264 encoder; Proton ships none.
 # openh264enc built for GStreamer 1.22 (Proton's version) comes from Debian 12, pinned by
 # SHA-256; its libopenh264 dependency is pointed at the copy next to it ($ORIGIN).
 # Only PCMark 10's prefix gets the DLL overrides.
-MF_WRAPPERS=(mfplat mf userenv)
+MF_WRAPPERS=(mfplat mf userenv cryptbase)
 GST_DEBS=(
   "https://deb.debian.org/debian/pool/main/g/gst-plugins-bad1.0/gstreamer1.0-plugins-bad_1.22.0-4+deb12u7_amd64.deb bc9b5680cd0625dee5dbd39641ce181f6a7937c1e7578692ca8c228e2b43251e"
   "https://deb.debian.org/debian/pool/main/o/openh264/libopenh264-7_2.3.1+dfsg-3+deb12u2_amd64.deb d453c4d81b7b3ff14663da75471250a4894543ae5ab5e902e225aca56aec56e8"
