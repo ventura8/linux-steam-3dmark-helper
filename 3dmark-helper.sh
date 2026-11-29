@@ -1099,7 +1099,81 @@ si_fix_prefix() {
     done
   done
   ok "$(app_name "$id"): SystemInfo service made reachable"
+  si_hw_fix "$pfx"
   if [[ $id == "$APP_3DMARK" ]]; then choros_patch; fi
+}
+
+# Hardware details for UL SystemInfo (32-bit), see compat/{wtsapi32,wine,wine-nvml}:
+# - memory modules: Wine's Win32_PhysicalMemory is one fixed row and its SMBIOS table has no
+#   memory devices. A patched wbemprox lists the SMBIOS memory devices, and the wtsapi32
+#   wrapper gives SystemInfo the machine's real SMBIOS table (root-only: copied once, sudo);
+# - NVIDIA: 32-bit NVML for Proton's NVAPI (core count, board vendor, sensors).
+# Copies are kept in the Steam folder; the launch wrapper restores them after Proton or
+# prefix updates.
+si_hw_fix() { # PREFIX
+  local pfx=$1 W="python3 -I $HERE/lib/winereg.py" w64 wine32 exe dll extra smbios
+  w64="$pfx/drive_c/windows/syswow64"
+  wine32="$(proton_dir)/files/lib/wine/i386-windows"
+  [[ -d $w64 && -f $wine32/wtsapi32.dll ]] || return 0
+  extra=$(comm -23 <(python3 -I "$HERE/lib/peexports.py" "$wine32/wtsapi32.dll" | sort) \
+    <(python3 -I "$HERE/lib/peexports.py" "$HERE/compat/wtsapi32/wtsapi32.dll" | sort))
+  if [[ -n $extra ]]; then
+    warn "SystemInfo: this Proton's wtsapi32.dll has exports the wrapper lacks; memory details skipped"
+    return 0
+  fi
+  install -m644 "$HERE/compat/wtsapi32/wtsapi32.dll" "$STEAM_ROOT/3dmark-helper-wtsapi32.dll"
+  install -m644 "$HERE/compat/wine/wbemprox.dll" "$STEAM_ROOT/3dmark-helper-wbemprox.dll"
+  rm -f "$w64/wtsapi32.dll" "$w64/wbem/wbemprox.dll"
+  install -m644 "$STEAM_ROOT/3dmark-helper-wtsapi32.dll" "$w64/wtsapi32.dll"
+  install -m644 "$wine32/wtsapi32.dll" "$w64/wtsapi32_wine.dll"
+  install -D -m644 "$STEAM_ROOT/3dmark-helper-wbemprox.dll" "$w64/wbem/wbemprox.dll"
+  for exe in "${SI_EXES[@]}"; do
+    for dll in wtsapi32 wbemprox; do
+      WINEREG_VALUE="native,builtin" $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" -
+    done
+  done
+  smbios="$pfx/drive_c/windows/3dmark-helper-smbios.bin"
+  if [[ ! -s $smbios ]]; then
+    if smbios_table "$smbios"; then
+      ok "SystemInfo: memory module details from the SMBIOS table"
+    else
+      warn "SystemInfo: SMBIOS table not readable (needs sudo once): memory modules not reported"
+    fi
+  fi
+  detect_gpus
+  if has_gpu 10de; then
+    install -m644 "$HERE/compat/wine-nvml/nvml.dll" "$STEAM_ROOT/3dmark-helper-nvml.dll"
+    install -m644 "$HERE/compat/wine-nvml/nvml.so" "$STEAM_ROOT/3dmark-helper-nvml.so"
+    install -m644 "$STEAM_ROOT/3dmark-helper-nvml.dll" "$wine32/nvml.dll"
+    install -D -m644 "$STEAM_ROOT/3dmark-helper-nvml.so" "${wine32%-windows}-unix/nvml.so"
+    install -m644 "$STEAM_ROOT/3dmark-helper-nvml.dll" "$w64/nvml.dll"
+    ok "SystemInfo: 32-bit NVML for NVIDIA details"
+  fi
+}
+
+# The machine's SMBIOS table in the RawSMBIOSData layout of GetSystemFirmwareTable('RSMB')
+smbios_table() { # OUTFILE
+  local t
+  t=$(mktemp -d)
+  # shellcheck disable=SC2024 # only reading needs root; the copy belongs to the user
+  if ! sudo cat /sys/firmware/dmi/tables/smbios_entry_point >"$t/ep" 2>/dev/null ||
+    ! sudo cat /sys/firmware/dmi/tables/DMI >"$t/dmi" 2>/dev/null; then
+    rm -rf "$t"
+    return 1
+  fi
+  python3 -I - "$t/ep" "$t/dmi" "$1" <<'PY'
+import struct, sys
+ep = open(sys.argv[1], "rb").read()
+table = open(sys.argv[2], "rb").read()
+if ep[:5] == b"_SM3_":
+    major, minor, rev = ep[7], ep[8], ep[9]
+else:  # _SM_ (2.x)
+    major, minor, rev = ep[6], ep[7], 0
+open(sys.argv[3], "wb").write(struct.pack("<BBBBI", 0, major, minor, rev, len(table)) + table)
+PY
+  local rc=$?
+  rm -rf "$t"
+  return $rc
 }
 # SystemInfo can't read the CPU's instruction sets under Wine (the CPUID SDK needs a
 # kernel driver), so 3DMark would block Time Spy/Night Raid ("CPU does not support

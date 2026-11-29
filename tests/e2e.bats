@@ -99,3 +99,22 @@ setup() {
   grep -q '^StartupWMClass=steam_app_223850$' "$f"
   grep -q '^Exec=steam steam://rungameid/223850$' "$f"
 }
+
+@test "systeminfo fix gives SystemInfo the memory-details wrapper and patched wbemprox" {
+  pf="$S/steamapps/common/Proton - Experimental/files/lib/wine/i386-windows"
+  mkdir -p "$pf"
+  cp "$ROOT/compat/wtsapi32/wtsapi32.dll" "$pf/wtsapi32.dll" # stands in for Proton's (same exports)
+  p="$S/steamapps/compatdata/223850/pfx"
+  printf 'x' >"$p/drive_c/windows/3dmark-helper-smbios.bin" # already copied: no sudo in tests
+  run "$H" systeminfo fix
+  [ "$status" -eq 0 ]
+  cmp "$ROOT/compat/wtsapi32/wtsapi32.dll" "$p/drive_c/windows/syswow64/wtsapi32.dll"
+  cmp "$pf/wtsapi32.dll" "$p/drive_c/windows/syswow64/wtsapi32_wine.dll"
+  cmp "$ROOT/compat/wine/wbemprox.dll" "$p/drive_c/windows/syswow64/wbem/wbemprox.dll"
+  run $W get "$p/user.reg" 'Software\Wine\AppDefaults\FMSIScan.exe\DllOverrides' wbemprox
+  [ "$output" = native,builtin ]
+  run $W get "$p/user.reg" 'Software\Wine\AppDefaults\FMSIScan.exe\DllOverrides' wtsapi32
+  [ "$output" = native,builtin ]
+  # the launch wrapper's copies, for restoring after prefix upgrades
+  [ -f "$S/3dmark-helper-wtsapi32.dll" ] && [ -f "$S/3dmark-helper-wbemprox.dll" ]
+}

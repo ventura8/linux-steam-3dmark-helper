@@ -26,6 +26,10 @@ flowchart LR
 | `lib/exeicon.py` | Walk a PE resource table, pull the largest icon → 256 px PNG for menu/taskbar |
 | `lib/winereg.py` | Edit Wine `user.reg`/`system.reg` as text (REG_SZ, DWORD, default values, WoW64 COM mirroring) — no Wine/protontricks needed |
 | `lib/cdkey.py` | Read a CD key from Steam's dialog on X11: OCR (tesseract) locates the key cell, a click copies it, the clipboard gives the exact text |
+| `compat/wtsapi32/` | 32-bit wrapper loaded by UL SystemInfo's scanner: answers `GetSystemFirmwareTable('RSMB')` with the machine's real SMBIOS table (copied once with sudo) |
+| `compat/wine/` | Patched 32-bit Wine `wbemprox` (LGPL; patch + source revision): `Win32_PhysicalMemory` from the SMBIOS memory devices |
+| `compat/wine-nvml/` | 32-bit wine-nvml build (LGPL): NVML for Proton's NVAPI in SystemInfo (NVIDIA) |
+| `scripts/build-thirdparty.sh` | Rebuilds `compat/wine*` from the pinned sources |
 | `lib/chorospatch.py` | Patch 3DMark's launcher so missing CPU instruction sets (no CPUID driver under Wine) don't block Time Spy / Night Raid |
 | `lib/appsettings.py` | Toggle SystemInfo scanning in 3DMark/PCMark `app-settings.json` |
 | `lib/launch-wrapper.sh` | Installed into the Steam folder; ends the prefix's Wine session after the game exe exits (SystemInfo scanner would keep it alive) |

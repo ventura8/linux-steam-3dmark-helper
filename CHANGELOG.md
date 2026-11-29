@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+### Added
+
+- SystemInfo reports the real memory modules (manufacturer, slots, type, speed) and, on NVIDIA, the GPU's real core count and board vendor: a patched Wine `wbemprox`, the machine's SMBIOS table (read once with `sudo`) and a 32-bit wine-nvml build, for SystemInfo's programs only. The launch wrapper restores them after Proton or prefix updates. Sources, patch and build script: `compat/wine*`, `scripts/build-thirdparty.sh`.
+
 ## [0.3.0] - 2026-11-29
 
 ### Changed
