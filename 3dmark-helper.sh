@@ -809,6 +809,7 @@ set_env_line() { # KEY VALUE
 pcmark_video_fix() {
   local id=$1 pfx s32 wine_dir n extra ok_all=1
   pfx=$(app_prefix "$id") || return 0
+  install_wrapper >/dev/null || true # the launch wrapper keeps these fixes applied
   s32="$pfx/drive_c/windows/system32"
   wine_dir="$(proton_dir)/files/lib/wine/x86_64-windows"
   for n in "${MF_WRAPPERS[@]}"; do
