@@ -226,6 +226,7 @@ nvidia_ver() { nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/de
 # The wrapper lives inside the Steam folder so Snap/Flatpak Steam can execute it.
 install_wrapper() {
   [[ -n $STEAM_ROOT && -d $STEAM_ROOT ]] || return 1
+  install -m644 "$HERE/lib/chorospatch.py" "$STEAM_ROOT/3dmark-helper-chorospatch.py" 2>/dev/null
   install -m755 "$HERE/lib/launch-wrapper.sh" "$STEAM_ROOT/3dmark-helper-launch.sh" 2>/dev/null && echo "$STEAM_ROOT/3dmark-helper-launch.sh"
 }
 
@@ -1068,7 +1069,66 @@ si_fix_prefix() {
   local lib
   lib=$($W get "$sys" "$SI_TYPELIB\\win32" @ 2>/dev/null || true)
   [[ -n $lib ]] && $W set "$sys" "$SI_TYPELIB\\win64" @ "$lib"
+  # SystemInfo's scanner is started by its service with the Windows system environment
+  # only, so Proton's settings don't reach it:
+  # - it gets Wine's own DirectDraw, which (via wined3d) deadlocks on the loader lock
+  #   while a game runs, so the scan before a benchmark never finishes: off;
+  # - CUDA (Proton's nvcuda) hangs the 32-bit scanner: off;
+  # - DXVK hides an NVIDIA GPU unless DXVK_ENABLE_NVAPI=1, so NVAPI finds none and UL
+  #   shows "Generic VGA". The scanner runs from C:\windows, so a dxvk.conf there
+  #   (dxgi.hideNvidiaGpu = False) reaches it and nothing else; NVAPI is allowed for the
+  #   scanner programs only (the service gets none).
+  local exe dll conf="$pfx/drive_c/windows/dxvk.conf" nv=""
+  detect_gpus
+  if has_gpu 10de; then
+    nv="native,builtin"
+    printf '%s\n' '# linux-steam-3dmark-helper: SystemInfo (started from C:\windows) sees the NVIDIA GPU' \
+      'dxgi.hideNvidiaGpu = False' >"$conf"
+  elif grep -qs linux-steam-3dmark-helper "$conf"; then
+    rm -f "$conf"
+  fi
+  for exe in "${SI_EXES[@]}"; do
+    for dll in ddraw nvcuda; do
+      WINEREG_VALUE="" $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" -
+    done
+    for dll in nvapi nvapi64; do
+      case $exe in
+        FMSIScan.exe | EasyFMSI.exe) WINEREG_VALUE=$nv $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" - ;;
+        *) WINEREG_VALUE="" $W set "$pfx/user.reg" "Software\\Wine\\AppDefaults\\$exe\\DllOverrides" "$dll" - ;;
+      esac
+    done
+  done
   ok "$(app_name "$id"): SystemInfo service made reachable"
+  if [[ $id == "$APP_3DMARK" ]]; then choros_patch; fi
+}
+# SystemInfo can't read the CPU's instruction sets under Wine (the CPUID SDK needs a
+# kernel driver), so 3DMark would block Time Spy/Night Raid ("CPU does not support
+# SSSE3"). On a CPU that has them, lib/chorospatch.py drops that check from the launcher.
+SI_EXES=(EasyFMSI.exe FMSIScan.exe FMSISvc.exe FMSIX.exe FMSIDiag.exe FMSICompat.exe)
+# patch a jar with a stdin->stdout patcher: a unique temporary file next to it, then
+# moved into place (concurrent runs never share a file). Exit 4 = already patched.
+patch_jar() { # JAR PATCHER
+  local jar=$1 tmp rc=0
+  tmp=$(mktemp "$(dirname "$jar")/.choros-XXXXXX.jar") || return 1
+  python3 -I "$2" <"$jar" >"$tmp" || rc=$?
+  if ((rc == 0)); then
+    chmod --reference="$jar" "$tmp" && mv -f "$tmp" "$jar"
+  else
+    rm -f "$tmp"
+    ((rc == 4))
+  fi
+}
+choros_patch() {
+  local m jar
+  grep -qw ssse3 /proc/cpuinfo && grep -qw sse4_2 /proc/cpuinfo || return 0
+  m=$(app_manifest "$APP_3DMARK") || return 0
+  jar="$(dirname "$m")/common/3DMark/bin/x64/choros.jar"
+  [[ -f $jar ]] || return 0
+  if patch_jar "$jar" "$HERE/lib/chorospatch.py"; then
+    ok "3DMark: CPU instruction-set check adjusted for SystemInfo under Wine"
+  else
+    warn "3DMark: launcher changed, CPU check not patched (Time Spy may be blocked with the scan on)"
+  fi
 }
 settings_file() {
   local pfx
@@ -1102,7 +1162,7 @@ cmd_systeminfo() {
   no_proc || {
     touch "$envf"
     sed -i '/^SI_SCAN=/d' "$envf"
-    [[ $si_mode == on ]] && echo "SI_SCAN=on" >>"$envf"
+    [[ $si_mode == off ]] && echo "SI_SCAN=off" >>"$envf"
   }
   return 0
 }
@@ -1178,7 +1238,7 @@ cmd_install() {
     cmd_prefix "$app"
     cmd_key "$app"
   done
-  cmd_systeminfo off # service fix for all + scan off (3DMark otherwise blocks Time Spy: "CPU lacks SSSE3")
+  cmd_systeminfo on # service + CPU-check + NVAPI fixes for all, scan on
   cmd_shortcuts
   cmd_titlebar
   cmd_doctor || true
@@ -1200,8 +1260,8 @@ Usage: $0 [--ask] <command> [args]   (default: fully automatic)
   launch-options <app>    print recommended launch options for this machine
   headless                force a display output on monitor-less (VNC) machines so Steam can show windows
   systeminfo fix|on|off   make UL SystemInfo reachable under Proton (always) and toggle 3DMark/PCMark scanning.
-                          install uses "off": with scanning on, 3DMark wrongly blocks Time Spy/Night Raid
-                          ("CPU does not support SSSE3") because Wine hides the CPU feature flags
+                          install uses "on" (also patches 3DMark's CPU check and keeps NVAPI/CUDA
+                          away from SystemInfo, see ARCHITECTURE.md); "off" if a scan misbehaves
   tests                   download every 3DMark test that works on Linux (STORAGE=1 adds the 30 GB storage test)
   titlebar                real title bars on KDE (KWin rule) and LXQt (Openbox / labwc rule)
   shortcuts               add 3DMark / 3DMark 11 to the app menu with proper icons
