@@ -17,7 +17,6 @@ on Wayland ydotool (optional) closes the dialog.
 import argparse
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -163,6 +162,11 @@ def find(words, pred):
 
 
 WID = None
+STEAM_CMDS = {
+    "steam": ["steam"],
+    "snap run steam": ["snap", "run", "steam"],
+    "flatpak run com.valvesoftware.Steam": ["flatpak", "run", "com.valvesoftware.Steam"],
+}
 
 
 def click(x, y):
@@ -180,11 +184,16 @@ def main():
         "--no-open", action="store_true", help="the dialog is already showing (launch-time CD key prompt)"
     )
     a = ap.parse_args()
+    # only the three real Steam launchers; never run an arbitrary command
+    steam_cmd = STEAM_CMDS.get(a.steam_cmd)
+    if steam_cmd is None or not a.appid.isdigit():
+        print(f"--steam-cmd must be one of: {', '.join(STEAM_CMDS)}", file=sys.stderr)
+        return 2
 
     set_clipboard("")
     if not a.no_open:
         subprocess.Popen(
-            [*shlex.split(a.steam_cmd), f"steam://cdkeys/{a.appid}"],
+            [*steam_cmd, f"steam://cdkeys/{a.appid}"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

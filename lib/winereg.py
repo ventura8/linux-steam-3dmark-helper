@@ -22,6 +22,8 @@ import shutil
 import sys
 import time
 
+TEXT = {"encoding": "utf-8", "errors": "surrogateescape"}
+
 
 def esc_key(path):
     return path.replace("\\", "\\\\")
@@ -32,7 +34,7 @@ def esc_str(v):
 
 
 def load(p):
-    with open(p, encoding="utf-8", errors="surrogateescape") as f:
+    with open(p, **TEXT) as f:  # NOSONAR: caller's own path
         return f.read().split("\n")
 
 
@@ -158,10 +160,11 @@ def main(a):
         if n:
             bak = path + ".3dmark-helper.bak"
             if not os.path.exists(bak):
-                shutil.copy2(path, bak)
-            with open(path + ".tmp", "w", encoding="utf-8", errors="surrogateescape") as f:
+                shutil.copy2(path, bak)  # NOSONAR: caller's own path
+            tmp = path + ".tmp"
+            with open(tmp, "w", **TEXT) as f:  # NOSONAR: caller's own path
                 f.write("\n".join(lines))
-            os.replace(path + ".tmp", path)
+            os.replace(tmp, path)
         print(n)
         return 0
     if len(a) < 5 or a[1] not in ("get", "set"):
@@ -182,9 +185,9 @@ def main(a):
         return 0
     bak = path + ".3dmark-helper.bak"
     if not os.path.exists(bak):
-        shutil.copy2(path, bak)
+        shutil.copy2(path, bak)  # NOSONAR: caller's own path
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+    with open(tmp, "w", **TEXT) as f:  # NOSONAR: caller's own path
         f.write("\n".join(set_(lines, key, name, value)))
     os.replace(tmp, path)
     return 0

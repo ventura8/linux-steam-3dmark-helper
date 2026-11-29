@@ -59,7 +59,7 @@ def read_resources(data):
 
 
 def best_icon(path):
-    with open(path, "rb") as f:
+    with open(path, "rb") as f:  # NOSONAR: caller's own path
         data = f.read()
     res = read_resources(data)
     icons, groups = res.get(RT_ICON, {}), res.get(RT_GROUP_ICON, {})
