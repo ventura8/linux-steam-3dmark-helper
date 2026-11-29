@@ -28,7 +28,7 @@ build() { # name, own exports, functions the wrapper imports from <name>_wine.dl
   } >"$b/${name}_wine.def"
   "$DLLTOOL" -d "$b/${name}_wine.def" -l "$b/lib${name}_wine.a"
   "$CC" -O2 -shared -s -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup \
-    -o "$name/$name.dll" "$name"/*.c "$b/$name.def" "$b/lib${name}_wine.a" -luuid -lmfuuid -lole32
+    -o "$name/$name.dll" "$name"/*.c "$b/$name.def" "$b/lib${name}_wine.a" -luuid -lmfuuid -lole32 -lntdll
   sha256sum "$name/$name.dll"
 }
 
