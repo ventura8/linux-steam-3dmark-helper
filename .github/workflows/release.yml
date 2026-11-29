@@ -41,7 +41,8 @@ jobs:
       - name: "Build (reproducible, mtime = tagged commit time)"
         run: |
           sudo apt-get install -y rpm
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           scripts/build-release.sh
           REQUIRE_RPM=1 scripts/build-packages.sh
           (cd dist && sha256sum -- *.tar.gz *.deb *.rpm >SHA256SUMS && sha256sum -c SHA256SUMS)
