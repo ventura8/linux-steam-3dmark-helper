@@ -162,7 +162,7 @@ setup() {
 }
 
 @test "PCMark Media Foundation wrappers forward every listed export" {
-  for n in mfplat mf userenv cryptbase; do
+  for n in mfplat mf userenv cryptbase version; do
     run python3 -I "$ROOT/lib/peexports.py" "$ROOT/compat/$n/$n.dll"
     [ "$status" -eq 0 ]
     while read -r e; do [[ $output == *"$e"* ]]; done <"$ROOT/compat/$n/exports.txt"
