@@ -19,6 +19,7 @@ With --check: 0 if patched, 3 if not yet patched.
 import os
 import re
 import sys
+import tempfile
 import warnings
 import zipfile
 
@@ -58,11 +59,18 @@ def main(argv):
         if done:
             print("already patched")
             return 0
-        tmp = jar + ".tmp"
-        with zipfile.ZipFile(tmp, "w") as out:
-            for info in z.infolist():
-                out.writestr(info, patched if info.filename == CLASS else z.read(info))
-    os.replace(tmp, jar)
+        # a unique temporary file next to the jar: concurrent runs never share one
+        fd, tmp = tempfile.mkstemp(
+            prefix=".choros-", suffix=".jar", dir=os.path.dirname(os.path.abspath(jar))
+        )
+        try:
+            with os.fdopen(fd, "wb") as f, zipfile.ZipFile(f, "w") as out:
+                for info in z.infolist():
+                    out.writestr(info, patched if info.filename == CLASS else z.read(info))
+            os.replace(tmp, jar)
+        except BaseException:
+            os.unlink(tmp)
+            raise
     print("patched")
     return 0
 
