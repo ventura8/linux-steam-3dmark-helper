@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+### Changed
+
+- The SystemInfo scan now works and `install` turns it on: 3DMark's "CPU does not support SSSE3" check is patched on CPUs that have it (`lib/chorospatch.py`, re-applied by the launch wrapper), and NVAPI/CUDA are disabled for SystemInfo's own processes, which hung the scan on NVIDIA. `systeminfo off` turns the scan off.
+
 ### Added
 
 - PCMark 10 under Proton: Video Conferencing and Web Browsing now pass. Small wrapper DLLs (`compat/`: mfplat, mf, userenv) fill the Wine gaps; they are installed only in PCMark's prefix. Also added: an H.264 GStreamer encoder from Debian 12, Chromium sandbox policies, and a prefix-local Wine Mono with `Process.CloseMainWindow` fixed. App Start-up (Firefox under AutoIt) still stops responding.

@@ -26,6 +26,7 @@ flowchart LR
 | `lib/exeicon.py` | Walk a PE resource table, pull the largest icon → 256 px PNG for menu/taskbar |
 | `lib/winereg.py` | Edit Wine `user.reg`/`system.reg` as text (REG_SZ, DWORD, default values, WoW64 COM mirroring) — no Wine/protontricks needed |
 | `lib/cdkey.py` | Read a CD key from Steam's dialog on X11: OCR (tesseract) locates the key cell, a click copies it, the clipboard gives the exact text |
+| `lib/chorospatch.py` | Patch 3DMark's launcher so missing CPU instruction sets (no CPUID driver under Wine) don't block Time Spy / Night Raid |
 | `lib/appsettings.py` | Toggle SystemInfo scanning in 3DMark/PCMark `app-settings.json` |
 | `lib/launch-wrapper.sh` | Installed into the Steam folder; ends the prefix's Wine session after the game exe exits (SystemInfo scanner would keep it alive) |
 | `tests/` | Bats tests for VDF editing, GPU launch-option logic, Proton selection |
@@ -147,7 +148,7 @@ All integration is XDG/X11-generic: `.desktop` + hicolor icon (`StartupWMClass=s
 | **Proton Experimental by default, Proton 10 fallback** | Measured Nov 2026: Experimental 11.0-20261123b runs Steel Nomad (crashes on 10) and Time Spy +10 %; the May 2026 DX12 refusal is fixed there. |
 | **No protontricks** | protontricks 1.13 can't drive Proton 11's Wine; registry edits are done as text, DLLs copied with sha256 checks. |
 | **Edit the prefix only after it ran on the final Proton** | The first launch under a new Proton upgrades the prefix and drops earlier registry edits (lost keys + d3dcompiler on the NUC). |
-| **SystemInfo scan off by default** | With scanning on, 3DMark misreads Wine's CPU info and blocks Time Spy ("no SSSE3"); the service fix stays so 3DMark 11 works. |
+| **SystemInfo scan on, with two fixes** | The CPUID SDK can't load its kernel driver under Wine, so the scan reports no instruction sets and 3DMark would block Time Spy ("no SSSE3"): the launcher check is patched, only on CPUs that have SSSE3/SSE4.2. The 32-bit scanner hangs in NVIDIA's NVAPI/CUDA: those DLLs are disabled for SystemInfo's executables only (`AppDefaults\<exe>\DllOverrides`). |
 | **Preselect test DLC via `UserConfig/optionaldlc`** | 3DMark normally installs tests one by one from its UI; Steam honours this list on next start. |
 | **Map Proton before download** | Without a compat mapping Steam picks Linux depots for a Windows-only app and "installs" 0 depots. |
 | **Stub manifests instead of `steam://install`** | No dialogs → no user input. Steam treats `StateFlags 1026` as "update required + started". |
