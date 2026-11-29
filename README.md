@@ -27,10 +27,20 @@ One script that takes a fresh Ubuntu / Xubuntu / Kubuntu / Lubuntu (26.10; GNOME
 >
 > 3DMark, Time Spy, Fire Strike, Port Royal, Night Raid, Speed Way, Steel Nomad and related names are trademarks of UL Solutions Inc. Steam, Proton and Steam Deck are trademarks of Valve Corporation. This is an unofficial community project, not affiliated with or endorsed by UL Solutions or Valve.
 
+Install the package from the [latest release](https://github.com/ventura8/linux-steam-3dmark-helper/releases/latest) (`.deb` for Ubuntu/Debian, `.rpm` for Fedora/openSUSE), then run it. The automatic `deps` and Steam-install steps use apt; on RPM distros they are skipped, so install Steam and 32-bit Vulkan yourself first.
+
+```bash
+sudo apt install ./linux-steam-3dmark-helper_*_all.deb      # Fedora: sudo dnf install ./linux-steam-3dmark-helper-*.noarch.rpm
+                                                            # openSUSE: sudo zypper install ./linux-steam-3dmark-helper-*.noarch.rpm
+3dmark-helper                 # = install: deps → Steam → login → apps → tests → configure
+```
+
+Or run it from a clone:
+
 ```bash
 git clone https://github.com/ventura8/linux-steam-3dmark-helper
 cd linux-steam-3dmark-helper
-./3dmark-helper.sh            # = install: deps → Steam → login → apps → tests → configure
+./3dmark-helper.sh
 ```
 
 Supported apps: **3DMark** (223850), **3DMark 11** (205270), **PCMark 10** (524390) — whatever your Steam account owns.
@@ -205,6 +215,7 @@ No umu-protonfixes / GE protonfixes entry exists for 223850 or 205270, and the A
 pip install -r requirements-dev.txt && pre-commit install   # or run the CI steps by hand
 bats tests/                                                  # unit + end-to-end (fake Steam, no GPU needed)
 scripts/build-release.sh                                     # dist/*.tar.gz + SHA256SUMS
+scripts/build-packages.sh                                    # dist/*.deb + *.rpm (rpm needs rpmbuild)
 scripts/sync-version.py 0.3.0                                # bump; then CHANGELOG + docs/releases/v0.3.0.md
 ```
 

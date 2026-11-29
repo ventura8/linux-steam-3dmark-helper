@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ### Added
 
+- `.deb` and `.rpm` packages on every GitHub release (`/usr/bin/3dmark-helper`), built by `scripts/build-packages.sh`.
 - PCMark 10 under Proton: Video Conferencing and Web Browsing now pass. Small wrapper DLLs (`compat/`: mfplat, mf, userenv) fill the Wine gaps; they are installed only in PCMark's prefix. Also added: an H.264 GStreamer encoder from Debian 12, Chromium sandbox policies, and a prefix-local Wine Mono with `Process.CloseMainWindow` fixed. App Start-up (Firefox under AutoIt) still stops responding.
 - The launch wrapper writes scan-off settings into PCMark 10's empty settings file.
 
