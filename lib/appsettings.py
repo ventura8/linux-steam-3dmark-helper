@@ -3,8 +3,9 @@
 
 usage: appsettings.py FILE on|off
 
-With scanning on, 3DMark misreads the CPU under Wine and blocks Time Spy /
-Night Raid ("CPU does not support SSSE3"), so the helper keeps it off by default.
+"on" turns the scan on and hardware monitoring off: under Proton, SystemInfo's
+monitoring process never stops after a benchmark, and the run waits for it forever.
+"off" turns both off.
 """
 
 import json
@@ -17,13 +18,13 @@ def main(argv):
     if len(argv) != 3 or argv[2] not in ("on", "off"):
         print(__doc__, file=sys.stderr)
         return 2
-    path, value = argv[1], argv[2] == "on"
+    path, scan = argv[1], argv[2] == "on"
     with open(path, encoding="utf-8") as f:
         settings = json.load(f)
     for entry in settings:
         for key in KEYS:
             if key in entry:
-                entry[key] = value
+                entry[key] = scan and key == "SCAN_SYSTEM_INFO"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, separators=(",", ":"))
     print([(k, e[k]) for e in settings for k in KEYS if k in e])

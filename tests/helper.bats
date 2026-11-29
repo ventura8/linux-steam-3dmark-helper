@@ -76,6 +76,9 @@ setup() {
   python3 "$ROOT/lib/appsettings.py" "$TMP/s.json" off
   run python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d[0]["SCAN_SYSTEM_INFO"],d[1]["HARDWARE_MONITORING"])' "$TMP/s.json"
   [ "$output" = "False False" ]
+  python3 "$ROOT/lib/appsettings.py" "$TMP/s.json" on
+  run python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d[0]["SCAN_SYSTEM_INFO"],d[1]["HARDWARE_MONITORING"])' "$TMP/s.json"
+  [ "$output" = "True False" ] # monitoring never stops under Proton
 }
 
 @test "winereg: set into existing section, create new section, read back" {

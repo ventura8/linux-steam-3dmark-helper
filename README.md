@@ -1,5 +1,14 @@
 # linux-steam-3dmark-helper
 
+[![CI](https://github.com/ventura8/linux-steam-3dmark-helper/actions/workflows/ci.yml/badge.svg)](https://github.com/ventura8/linux-steam-3dmark-helper/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ventura8/linux-steam-3dmark-helper)](https://github.com/ventura8/linux-steam-3dmark-helper/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/ventura8/linux-steam-3dmark-helper/total)](https://github.com/ventura8/linux-steam-3dmark-helper/releases)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=ventura8_linux-steam-3dmark-helper&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ventura8_linux-steam-3dmark-helper)
+[![License: MIT](https://img.shields.io/github/license/ventura8/linux-steam-3dmark-helper)](LICENSE)
+[![Last commit](https://img.shields.io/github/last-commit/ventura8/linux-steam-3dmark-helper)](https://github.com/ventura8/linux-steam-3dmark-helper/commits/main)
+![Platforms](https://img.shields.io/badge/Ubuntu%20%7C%20Xubuntu%20%7C%20Kubuntu%20%7C%20Lubuntu-26.10-E95420?logo=ubuntu&logoColor=white)
+![Packages](https://img.shields.io/badge/packages-.deb%20%7C%20.rpm%20%7C%20.tar.gz-blue)
+
 One script that takes a fresh Ubuntu / Xubuntu / Kubuntu / Lubuntu (26.10; GNOME, XFCE, KDE Plasma, LXQt) machine to a working **Steam 3DMark** (app 223850) and **3DMark 11** (app 205270) under Proton — on Intel, AMD and NVIDIA (including hybrid laptops).
 
 > ## 🙏 Tribute to 3DMark and UL
@@ -125,7 +134,9 @@ The scan itself (hardware details in every result) needed two more fixes:
 5. The CPUID SDK inside SystemInfo needs a kernel driver (`cpuz165.sys`) that Wine can't run, so the scan lists no CPU instruction sets, and 3DMark blocked Time Spy and Night Raid with "Your CPU does not support SSSE3". On a CPU that does have SSSE3/SSE4.2 (checked in `/proc/cpuinfo`), the helper turns that one check in 3DMark's launcher (`choros.jar`) into a pass; the launch wrapper re-applies it after Steam updates.
 6. With NVIDIA's NVAPI/CUDA visible (`DXVK_ENABLE_NVAPI=1`, used for NVIDIA tests), the 32-bit scanner hangs probing the GPU and 3DMark gives up after 90 s. SystemInfo's own processes get NVAPI and CUDA switched off (per-app DLL overrides); 3DMark keeps them.
 
-So `install` now turns the scan **on**: Time Spy runs with the scan included (laptop, RTX 3080 Laptop, 2026-11-29: 8,646) and the result shows the full system info. `systeminfo off` switches it off again.
+Two safety nets remain, because the 32-bit scanner still hangs now and then under Proton: the launch wrapper ends a scanner that runs longer than 60 s (the benchmark then carries on, that result just has less system info), and hardware monitoring stays off (its process never stops after a run, so the run never finished).
+
+So `install` now turns the scan **on**: Time Spy runs with the scan included (laptop, RTX 3080 Laptop, 2026-11-29: 8,646; unattended with the safety nets: 8,339) and the result shows the full system info. `systeminfo off` switches it off again.
 
 ## Desktop support (GNOME, XFCE, KDE Plasma, LXQt)
 

@@ -69,7 +69,16 @@ if [[ -n $pattern && -n $prefix ]]; then
     kill -0 "$child" 2>/dev/null || break
     sleep 1
   done
-  while pgrep -f "$pattern" >/dev/null; do sleep 2; done
+  # Under Proton, UL SystemInfo's scanner sometimes hangs and the app waits on it
+  # ("Collecting System Info"). A scan takes seconds; end one still running after 60 s
+  # (the app then carries on without it).
+  while pgrep -f "$pattern" >/dev/null; do
+    for p in $(pgrep -f 'SystemInfo.FMSIScan[.]exe'); do
+      tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -q "^WINEPREFIX=$prefix/\?$" || continue
+      (($(ps -o etimes= -p "$p" 2>/dev/null || echo 0) > 60)) && kill "$p" 2>/dev/null
+    done
+    sleep 2
+  done
   sleep 5
   for ws in $(pgrep -f '[w]ineserver'); do
     if tr '\0' '\n' <"/proc/$ws/environ" 2>/dev/null | grep -Fxq -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/"; then
