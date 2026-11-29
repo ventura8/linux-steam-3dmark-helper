@@ -17,6 +17,7 @@ setup() {
 
 @test "doctor finds the fake Steam, all three apps and their prefixes" {
   run "$H" doctor
+  echo "$output" # shown by bats if an assertion below fails
   [[ $output == *"Steam (deb) at $S"* ]]
   [[ $output == *"a Steam account is logged in"* ]]
   [[ $output == *"3DMark installed"* ]]
