@@ -54,7 +54,10 @@ echo "dist/${pkg}_${version}_all.deb"
 
 # --- .rpm ---
 if ! command -v rpmbuild >/dev/null; then
-  [[ ${REQUIRE_RPM:-0} == 1 ]] && { echo "rpmbuild not found" >&2; exit 1; }
+  [[ ${REQUIRE_RPM:-0} == 1 ]] && {
+    echo "rpmbuild not found" >&2
+    exit 1
+  }
   echo "rpmbuild not found: .rpm skipped" >&2
   exit 0
 fi
