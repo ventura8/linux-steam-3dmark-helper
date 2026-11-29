@@ -99,6 +99,43 @@ sequenceDiagram
     Note over A,F: on exit the launch wrapper ends the session (fix 4)
 ```
 
+## PCMark 10 under Proton
+
+PCMark 10's workloads exercise parts of Windows that games don't. Each gap below was found by
+running the benchmark under Proton Experimental (11) and reading the Wine trace; each fix is
+the smallest one that makes the Windows behaviour hold, and lives only in PCMark 10's prefix.
+
+```mermaid
+flowchart LR
+    src[YUV source<br/>PCMark] --> tee1{{tee}}
+    tee1 --> fd[FaceDetect MFT]
+    tee1 --> draw[FaceDraw MFT] --> tee2{{tee}}
+    tee2 --> enc[H.264 encoder<br/>Wine mfh264enc] --> sink[PCMark sink]
+    tee2 --> evr[video renderer]
+    enc -.-> gst[GStreamer openh264enc<br/>Debian 12 build for GStreamer 1.22]
+```
+
+| Symptom | Wine gap | Fix |
+|---|---|---|
+| Video Conferencing: encoder setup hangs 90 s | `mfplat!MFCreateVideoMediaTypeFromBitMapInfoHeaderEx` is a stub that aborts the thread | implemented in `compat/mfplat` |
+| no H.264 encoder | Proton ships no GStreamer H.264 encoder | `openh264enc` for GStreamer 1.22 from Debian 12 (SHA-256 pinned), `DT_NEEDED` → `$ORIGIN` copy of libopenh264 |
+| `MF_E_TOPO_CODEC_NOT_FOUND` | topology loader reads a tee's type from its preferred type only | `compat/mf`: set it from the upstream node |
+| tee output 2 never connects | tee type handler sets the *input* type at the *output* index | `compat/mf`: `SetInputPrefType` on a tee always targets input 0 |
+| 0 frames through the pipeline | media session has no tee node support | `compat/mf`: resolved tees become a 1-in/N-out transform (`tee.c`) |
+| session never starts | session subscribes to streams on `MENewStream` only; PCMark's source sends `MEUpdatedStream` | `compat/mfplat`: first announcement of a stream becomes `MENewStream` |
+| encoder outputs nothing | loader sets input then output type; the encoder drops its input type on `SetOutputType` | `compat/mf`: re-apply the upstream type after loading |
+| "Failed to get average frame rate" | `IQualProp` statistics are stubs | `compat/mf`: frame rate from frames drawn, others 0 |
+| Web Browsing: Chromium exits `0xC06D007F` | no `userenv!DeriveAppContainerSidFromAppContainerName` (no AppContainers) | `compat/userenv`: report "not supported" |
+| Chromium's network service crashes | its sandbox needs an AppContainer | Chromium policies in the prefix: `NetworkServiceSandboxEnabled`, `AudioSandboxEnabled`, `RendererAppContainerEnabled` = 0 |
+| "process exitcode -2" after every batch | Wine Mono's `Process.CloseMainWindow()` is a stub: `TerminateProcess(handle, -2)` | prefix-local Wine Mono (symlink mirror, `lib/monopatch.py`) whose `System.dll` exits with 0 there |
+| benchmark stuck on "Collecting System Info" | SystemInfo scan under Proton | launch wrapper writes scan-off settings (PCMark's file is empty) |
+
+The wrappers are tiny MinGW DLLs (`compat/build.sh`; built and committed, rebuilt by CI). Each
+forwards every other export to Proton's own DLL, copied next to it as `<name>_wine.dll`, and is
+enabled with a `native,builtin` override in PCMark 10's prefix. Before installing, the helper
+checks that the wrapper exports everything the installed Proton's DLL does; the launch wrapper
+refreshes the `*_wine.dll` copies when Proton updates.
+
 ## Desktop handling
 
 All integration is XDG/X11-generic: `.desktop` + hicolor icon (`StartupWMClass=steam_app_<id>`), cache refresh (`update-desktop-database`, `gtk-update-icon-cache`, `kbuildsycoca6/5`, `xdg-desktop-menu`), window capture with `xwd` on Steam's own window (works under XWayland too). Only input differs. X11 sessions (XFCE, LXQt, KDE on X11) accept synthetic clicks everywhere. On Wayland (GNOME, KDE) global synthetic input is blocked, but an X event sent to a specific XWayland window still reaches Wine apps (3DMark/PCMark UIs), while Steam's Chromium UI ignores it; there the CD key is read by OCR and the dialog closed with a real Escape key press (ydotool). Unattended benchmark runs also need the display kept awake (`gnome-session-inhibit --inhibit idle`), otherwise DXGI reports the window occluded.
