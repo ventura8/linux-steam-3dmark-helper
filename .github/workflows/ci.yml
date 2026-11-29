@@ -59,17 +59,18 @@ jobs:
       - name: Install test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y bats python3-pil gcc-mingw-w64-x86-64
+          sudo apt-get install -y bats python3-pil gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
       - name: Unit tests
         run: bats tests/helper.bats
       - name: End-to-end (fake Steam install, real helper commands)
         run: bats tests/e2e.bats
-      - name: PCMark 10 Media Foundation wrappers build from source (MinGW)
+      - name: Wrapper DLLs build from source (MinGW, 64- and 32-bit)
         run: |
           set -euo pipefail
           compat/build.sh
           python3 -I lib/peexports.py compat/mfplat/mfplat.dll | grep -qx MFCreateVideoMediaTypeFromBitMapInfoHeaderEx
           python3 -I lib/peexports.py compat/mf/mf.dll | grep -qx MFCreateTopoLoader
+          python3 -I lib/peexports.py compat/wtsapi32/wtsapi32.dll | grep -qx WTSOpenServerW
           git checkout -- compat  # ship the committed, reviewed binaries
       - name: Release build
         run: |

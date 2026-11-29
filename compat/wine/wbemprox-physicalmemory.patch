@@ -1,0 +1,223 @@
+diff --git a/dlls/wbemprox/builtin.c b/dlls/wbemprox/builtin.c
+index 71f12cc..249a54b 100644
+--- a/dlls/wbemprox/builtin.c
++++ b/dlls/wbemprox/builtin.c
+@@ -353,17 +353,21 @@ static const struct column col_physicalmedia[] =
+ };
+ static const struct column col_physicalmemory[] =
+ {
+-    { L"BankLabel",            CIM_STRING },
++    { L"BankLabel",            CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"Capacity",             CIM_UINT64 },
+     { L"Caption",              CIM_STRING },
+     { L"ConfiguredClockSpeed", CIM_UINT32 },
+-    { L"DeviceLocator",        CIM_STRING },
++    { L"DataWidth",            CIM_UINT16 },
++    { L"DeviceLocator",        CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"FormFactor",           CIM_UINT16 },
+-    { L"Manufacturer",         CIM_STRING },
++    { L"Manufacturer",         CIM_STRING|COL_FLAG_DYNAMIC },
+     { L"MemoryType",           CIM_UINT16 },
+-    { L"PartNumber",           CIM_STRING },
+-    { L"SerialNumber",         CIM_STRING },
++    { L"PartNumber",           CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"SerialNumber",         CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"SMBIOSMemoryType",     CIM_UINT32 },
+     { L"Speed",                CIM_UINT32 },
++    { L"TotalWidth",           CIM_UINT16 },
++    { L"TypeDetail",           CIM_UINT16 },
+ };
+ static const struct column col_physicalmemoryarray[] =
+ {
+@@ -937,13 +941,17 @@ struct record_physicalmemory
+     UINT64       capacity;
+     const WCHAR *caption;
+     UINT32       configuredclockspeed;
++    UINT16       datawidth;
+     const WCHAR *devicelocator;
+     UINT16       formfactor;
+     const WCHAR *manufacturer;
+     UINT16       memorytype;
+     const WCHAR *partnumber;
+     const WCHAR *serial;
++    UINT32       smbiosmemorytype;
+     UINT32       speed;
++    UINT16       totalwidth;
++    UINT16       typedetail;
+ };
+ struct record_physicalmemoryarray
+ {
+@@ -1396,6 +1404,7 @@ enum smbios_type
+     SMBIOS_TYPE_BASEBOARD = 2,
+     SMBIOS_TYPE_CHASSIS = 3,
+     SMBIOS_TYPE_PROCESSOR = 4,
++    SMBIOS_TYPE_MEMORY_DEVICE = 17,
+     SMBIOS_TYPE_BOOTINFO = 32,
+     SMBIOS_TYPE_END = 127
+ };
+@@ -1484,6 +1493,32 @@ struct smbios_processor
+ };
+ #pragma pack(pop)
+ 
++#pragma pack(push,1)
++struct smbios_memory_device
++{
++    struct smbios_header hdr;
++    WORD                 array_handle;
++    WORD                 error_handle;
++    WORD                 total_width;
++    WORD                 data_width;
++    WORD                 size;
++    BYTE                 form_factor;
++    BYTE                 device_set;
++    BYTE                 device_locator;
++    BYTE                 bank_locator;
++    BYTE                 memory_type;
++    WORD                 type_detail;
++    WORD                 speed;
++    BYTE                 manufacturer;
++    BYTE                 serial;
++    BYTE                 asset_tag;
++    BYTE                 part_number;
++    BYTE                 attributes;
++    DWORD                extended_size;
++    WORD                 configured_speed;
++};
++#pragma pack(pop)
++
+ #define RSMB (('R' << 24) | ('S' << 16) | ('M' << 8) | 'B')
+ 
+ static const struct smbios_header *find_smbios_entry( enum smbios_type type, unsigned int index,
+@@ -3485,28 +3520,116 @@ static enum fill_status fill_networkadapterconfig( struct table *table, const st
+     return status;
+ }
+ 
++/* SMBIOS memory device form factor -> Win32_PhysicalMemory.FormFactor */
++static UINT16 memory_form_factor( BYTE smbios )
++{
++    static const UINT16 map[] = { 0, 1, 0, 7, 2, 0, 3, 4, 6, 8, 9, 0, 11, 12, 13 };
++    return smbios < ARRAY_SIZE(map) ? map[smbios] : 0;
++}
++
++/* SMBIOS memory type -> Win32_PhysicalMemory.MemoryType (0 for types it has no value for) */
++static UINT16 memory_type( BYTE smbios )
++{
++    switch (smbios)
++    {
++    case 0x03: return 2;  /* DRAM */
++    case 0x06: return 7;  /* SRAM */
++    case 0x07: return 9;  /* RAM */
++    case 0x0f: return 17; /* SDRAM */
++    case 0x12: return 20; /* DDR */
++    case 0x13: return 21; /* DDR2 */
++    case 0x14: return 22; /* DDR2 FB-DIMM */
++    case 0x18: return 24; /* DDR3 */
++    default:   return 0;  /* DDR4 and later: Windows reports 0 and sets SMBIOSMemoryType */
++    }
++}
++
++static UINT64 memory_device_size( const struct smbios_memory_device *dev )
++{
++    if (dev->size == 0x7fff && dev->hdr.length >= offsetof(struct smbios_memory_device, configured_speed))
++        return (UINT64)(dev->extended_size & 0x7fffffff) << 20;
++    if (dev->size & 0x8000) return (UINT64)(dev->size & 0x7fff) << 10;
++    return (UINT64)dev->size << 20;
++}
++
++static WCHAR *memory_device_string( const struct smbios_memory_device *dev, BYTE id, const char *buf, UINT len )
++{
++    UINT offset = (const char *)dev - buf + dev->hdr.length;
++    WCHAR *ret = get_smbios_string_by_id( id, buf, offset, len );
++    return ret ? ret : wcsdup( L"" );
++}
++
+ static enum fill_status fill_physicalmemory( struct table *table, const struct expr *cond )
+ {
+     struct record_physicalmemory *rec;
+     enum fill_status status = FILL_STATUS_UNFILTERED;
+-    UINT row = 0;
++    const struct smbios_memory_device *dev;
++    UINT row = 0, len, i, count = 0, usable = 0;
++    char *buf;
+ 
+-    if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
++    /* one row per populated memory device in the SMBIOS table */
++    len = GetSystemFirmwareTable( RSMB, 0, NULL, 0 );
++    if ((buf = malloc( len )))
++    {
++        GetSystemFirmwareTable( RSMB, 0, buf, len );
++        for (i = 0; find_smbios_entry( SMBIOS_TYPE_MEMORY_DEVICE, i, buf, len ); i++) count++;
++    }
++    if (!resize_table( table, max( count, 1 ), sizeof(*rec) ))
++    {
++        free( buf );
++        return FILL_STATUS_FAILED;
++    }
+ 
+-    rec = (struct record_physicalmemory *)table->data;
+-    rec->banklabel            = L"BANK 0";
+-    rec->capacity             = get_total_physical_memory();
+-    rec->caption              = L"Physical Memory";
+-    rec->configuredclockspeed = 1600;
+-    rec->devicelocator        = L"DIMM 0";
+-    rec->formfactor           = 8; /* DIMM */
+-    rec->memorytype           = 9; /* RAM */
+-    rec->manufacturer         = L"Wine";
+-    rec->partnumber           = L"";
+-    rec->serial               = L"";
+-    rec->speed                = 3200;
+-    if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+-    else row++;
++    for (i = 0; i < count; i++)
++    {
++        dev = (const struct smbios_memory_device *)find_smbios_entry( SMBIOS_TYPE_MEMORY_DEVICE, i, buf, len );
++        if (!dev || dev->hdr.length < offsetof(struct smbios_memory_device, attributes) || !dev->size || dev->size == 0xffff)
++            continue; /* empty slot or unknown size */
++        usable++;
++
++        rec = (struct record_physicalmemory *)(table->data + row * sizeof(*rec));
++        rec->banklabel            = memory_device_string( dev, dev->bank_locator, buf, len );
++        rec->capacity             = memory_device_size( dev );
++        rec->caption              = L"Physical Memory";
++        rec->configuredclockspeed = dev->hdr.length > offsetof(struct smbios_memory_device, configured_speed)
++                                    ? dev->configured_speed : dev->speed;
++        rec->datawidth            = dev->data_width == 0xffff ? 0 : dev->data_width;
++        rec->devicelocator        = memory_device_string( dev, dev->device_locator, buf, len );
++        rec->formfactor           = memory_form_factor( dev->form_factor );
++        rec->manufacturer         = memory_device_string( dev, dev->manufacturer, buf, len );
++        rec->memorytype           = memory_type( dev->memory_type );
++        rec->partnumber           = memory_device_string( dev, dev->part_number, buf, len );
++        rec->serial               = memory_device_string( dev, dev->serial, buf, len );
++        rec->smbiosmemorytype     = dev->memory_type;
++        rec->speed                = dev->speed;
++        rec->totalwidth           = dev->total_width == 0xffff ? 0 : dev->total_width;
++        rec->typedetail           = dev->type_detail;
++        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
++        else row++;
++    }
++    free( buf );
++
++    if (!usable) /* no memory devices in the SMBIOS table */
++    {
++        rec = (struct record_physicalmemory *)table->data;
++        rec->banklabel            = wcsdup( L"BANK 0" );
++        rec->capacity             = get_total_physical_memory();
++        rec->caption              = L"Physical Memory";
++        rec->configuredclockspeed = 1600;
++        rec->devicelocator        = wcsdup( L"DIMM 0" );
++        rec->formfactor           = 8; /* DIMM */
++        rec->memorytype           = 9; /* RAM */
++        rec->manufacturer         = wcsdup( L"Wine" );
++        rec->partnumber           = wcsdup( L"" );
++        rec->serial               = wcsdup( L"" );
++        rec->smbiosmemorytype     = 7; /* RAM */
++        rec->speed                = 3200;
++        rec->datawidth            = 64;
++        rec->totalwidth           = 64;
++        rec->typedetail           = 0x80; /* synchronous */
++        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
++        else row++;
++    }
+ 
+     TRACE("created %u rows\n", row);
+     table->num_rows = row;

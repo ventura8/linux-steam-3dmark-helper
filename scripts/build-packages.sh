@@ -20,7 +20,8 @@ root="$work/root"
 share="$root/usr/share/$pkg"
 mkdir -p "$share" "$root/usr/bin" "$root/usr/share/doc/$pkg"
 git ls-files -z -- 3dmark-helper.sh lib compat VERSION | tar --null -T - -cf - | tar -xf - -C "$share"
-find "$share/compat" -type f ! -name '*.dll' -delete # only the built wrapper DLLs are needed
+# only the built DLLs/.so are needed, plus the third-party (LGPL) notices, sources and patch
+find "$share/compat" -type f ! -name '*.dll' ! -name '*.so' ! -path '*/wine*/*' -delete
 find "$share" -type d -empty -delete
 ln -s "../share/$pkg/3dmark-helper.sh" "$root/usr/bin/3dmark-helper"
 cp README.md ARCHITECTURE.md CHANGELOG.md LICENSE "$root/usr/share/doc/$pkg/"
