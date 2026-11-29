@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+
+- Launch wrapper never exited (its process pattern matched its own command line), so Steam showed the app as running forever. `APP_PROC` now matches only the Wine process (`^X:\…\bin\x64\App.exe`).
+- Benchmarks hung on "Collecting System Info" after a fresh install: the app creates its settings with the scan on at first start. The wrapper now turns the scan off before every launch (`systeminfo on` sets `SI_SCAN=on` to keep it).
+- `doctor` reported "no CD key" after 3DMark moved its key to `UL\3DMark` and blanked the `Futuremark` one.
+
+### Added
+
+- CD keys fully automatic on GNOME/KDE Wayland: OCR of the key text plus Escape (ydotool) to close Steam's dialog.
+- Launch wrapper reads optional overrides from `<Steam>/3dmark-helper.env`.
+- Checked PCMark 10 with GE-Proton 11-14: Video Conferencing still has no H.264 encoder, so PCMark 10 scores remain unavailable under Proton.
+- Laptop results (RTX 3080 Laptop, GNOME Wayland): Steel Nomad 2551, Speed Way 2603, Time Spy 8688, Port Royal 6415, Fire Strike 16249, 3DMark 11 P16616.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

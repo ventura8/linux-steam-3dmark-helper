@@ -35,7 +35,7 @@ setup() {
   run python3 "$ROOT/lib/vdfedit.py" get "$S/config/config.vdf" InstallConfigStore/Software/Valve/Steam/CompatToolMapping/205270/name
   [ "$output" = proton_experimental ]
   run python3 "$ROOT/lib/vdfedit.py" get "$S/userdata/12345/config/localconfig.vdf" UserLocalConfigStore/Software/Valve/Steam/apps/205270/LaunchOptions
-  [[ $output == *"APP_PROC='[b]in.x64.3DMark11.exe'"* ]]
+  [[ $output == *"APP_PROC='^[A-Za-z]:[^/]*bin.x64.3DMark11[.]exe'"* ]]
   [[ $output == *"3dmark-helper-launch.sh"* ]]
   [[ $output == *"%command%" ]]
   [ -x "$S/3dmark-helper-launch.sh" ]

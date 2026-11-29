@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.2.0
+VERSION=0.2.1
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -60,9 +60,9 @@ app_id() {
 # Per-app facts. Key locations come from Steam's appinfo (legacykeyregistrylocation);
 # newer 3DMark builds also read Software\UL\3DMark.
 ALL_APPS=(3dmark 3dmark11 pcmark10)
-app_name() { case $1 in "$APP_3DMARK") echo 3DMark ;; "$APP_3DMARK11") echo "3DMark 11" ;; "$APP_PCMARK10") echo "PCMark 10" ;; esac }
-app_exe() { case $1 in "$APP_3DMARK") echo "3DMark/bin/x64/3DMark.exe" ;; "$APP_3DMARK11") echo "3DMark 11/bin/x64/3DMark11.exe" ;; "$APP_PCMARK10") echo "PCMark 10/bin/x64/PCMark10.exe" ;; esac }
-app_proc() { case $1 in "$APP_3DMARK") echo '[b]in.x64.3DMark.exe' ;; "$APP_3DMARK11") echo '[b]in.x64.3DMark11.exe' ;; "$APP_PCMARK10") echo '[b]in.x64.PCMark10.exe' ;; esac }
+app_name() { case $1 in "$APP_3DMARK") echo 3DMark ;; "$APP_3DMARK11") echo "3DMark 11" ;; "$APP_PCMARK10") echo "PCMark 10" ;; *) return 1 ;; esac }
+app_exe() { case $1 in "$APP_3DMARK") echo "3DMark/bin/x64/3DMark.exe" ;; "$APP_3DMARK11") echo "3DMark 11/bin/x64/3DMark11.exe" ;; "$APP_PCMARK10") echo "PCMark 10/bin/x64/PCMark10.exe" ;; *) return 1 ;; esac }
+app_proc() { case $1 in "$APP_3DMARK") echo '^[A-Za-z]:[^/]*bin.x64.3DMark[.]exe' ;; "$APP_3DMARK11") echo '^[A-Za-z]:[^/]*bin.x64.3DMark11[.]exe' ;; "$APP_PCMARK10") echo '^[A-Za-z]:[^/]*bin.x64.PCMark10[.]exe' ;; *) return 1 ;; esac }
 app_keyreg() {
   case $1 in
     "$APP_3DMARK") printf '%s\n' 'HKEY_CURRENT_USER\Software\Futuremark\3DMark' 'HKEY_CURRENT_USER\Software\UL\3DMark' ;;
@@ -71,7 +71,7 @@ app_keyreg() {
   esac
 }
 app_verbs() { echo "d3dcompiler_47"; }
-app_desc() { case $1 in "$APP_3DMARK") echo "GPU and CPU benchmark by UL" ;; "$APP_3DMARK11") echo "DirectX 11 benchmark by UL" ;; "$APP_PCMARK10") echo "PC performance benchmark by UL" ;; esac }
+app_desc() { case $1 in "$APP_3DMARK") echo "GPU and CPU benchmark by UL" ;; "$APP_3DMARK11") echo "DirectX 11 benchmark by UL" ;; "$APP_PCMARK10") echo "PC performance benchmark by UL" ;; *) return 1 ;; esac }
 owns_app() {
   local f
   for f in $(user_configs); do grep -q "\"$1\"" "$f" && return 0; done
@@ -275,7 +275,7 @@ cmd_doctor() {
     [[ -n $v ]] && { dpkg -s "libnvidia-gl-$v:i386" &>/dev/null && ok "libnvidia-gl-$v:i386" || bad "libnvidia-gl-$v:i386 missing"; }
   fi
   command -v vulkaninfo &>/dev/null && { vulkaninfo --summary 2>/dev/null | grep -E 'deviceName' | sed 's/^ */  /' || true; } || warn "vulkan-tools not installed"
-  command -v tesseract &>/dev/null && ok "tesseract (automatic CD keys on X11)" || warn "tesseract-ocr missing: CD keys need one click (run: $0 deps)"
+  command -v tesseract &>/dev/null && ok "tesseract (automatic CD keys)" || warn "tesseract-ocr missing: CD keys need one click (run: $0 deps)"
   info "Steam"
   if detect_steam; then ok "Steam ($STEAM_KIND) at $STEAM_ROOT"; else
     bad "Steam not installed / never started"
@@ -529,13 +529,13 @@ cdkey_prompt_pending() {
 }
 
 # Steam shows the CD key on launch until "Don't show me this again" is ticked; it blocks
-# the launch. X11: handled automatically (and the key is kept). Wayland: one click by the user.
+# the launch. Handled automatically (and the key is kept); if OCR fails, one click by the user.
 LAUNCH_KEY=""
 handle_cdkey_prompt() {
   local id=$1 sc=steam k
   case $STEAM_KIND in snap) sc="snap run steam" ;; flatpak) sc="flatpak run com.valvesoftware.Steam" ;; esac
-  if [[ ${XDG_SESSION_TYPE:-x11} != wayland ]] && command -v tesseract &>/dev/null; then
-    k=$(python3 -I "$HERE/lib/cdkey.py" "$id" --no-open --steam-cmd "$sc" --timeout 60 2>/dev/null) && LAUNCH_KEY=$k
+  if command -v tesseract &>/dev/null && k=$(python3 -I "$HERE/lib/cdkey.py" "$id" --no-open --steam-cmd "$sc" --timeout 60 2>/dev/null); then
+    LAUNCH_KEY=$k
   else
     warn "Steam shows your $(app_name "$id") CD key: click the key once, tick \"Don't show me this again\", then Close." >&2
     k=$(wait_clipboard_key 300) && LAUNCH_KEY=$k
@@ -663,8 +663,10 @@ has_key() {
   while read -r path; do
     sec=${path#HKEY_CURRENT_USER\\}
     sec=${sec//\\/\\\\}
-    grep -A3 -F "[$sec]" "$(user_reg "$id")" 2>/dev/null | grep -qE '"KeyCode"="[0-9A-Z]{2,6}(-[0-9A-Z]{3,6}){3,}"' || return 1
+    # any location counts: 3DMark moves the key to UL\3DMark and blanks the Futuremark one
+    grep -A3 -F "[$sec]" "$(user_reg "$id")" 2>/dev/null | grep -qE '"KeyCode"="[0-9A-Z]{2,6}(-[0-9A-Z]{3,6}){3,}"' && return 0
   done < <(app_keyreg "$id")
+  return 1
 }
 # a real key already present in any location (reused instead of asking Steam again)
 existing_key() {
@@ -730,9 +732,10 @@ cmd_prefix() {
   ok "$(app_name "$id") prefix ready ($(prefix_proton_version "$id"), native ${verbs// /, })"
 }
 
-# Fetch the CD key without asking: X11 sessions read it from Steam's CD-key dialog
-# (OCR locates the key, a click copies it). Wayland blocks synthetic input, so there
-# the dialog is opened and the user's single click on the key is picked up.
+# Fetch the CD key without asking: read it from Steam's CD-key dialog (OCR locates the
+# key, a click copies it). Works on X11 and on Wayland: the click is an X event sent to
+# Steam's XWayland window, which GNOME/KDE do not block (unlike global synthetic input).
+# If that fails, the dialog stays open and the user's single click is picked up.
 get_key() {
   local id=$1 key
   [[ -n ${CDKEY:-} ]] && {
@@ -740,7 +743,7 @@ get_key() {
     return 0
   }
   import_session_env || true
-  if [[ ${XDG_SESSION_TYPE:-x11} != wayland ]] && command -v tesseract &>/dev/null; then
+  if command -v tesseract &>/dev/null; then
     local sc=steam
     case $STEAM_KIND in snap) sc="snap run steam" ;; flatpak) sc="flatpak run com.valvesoftware.Steam" ;; esac
     key=$(python3 -I "$HERE/lib/cdkey.py" "$id" --steam-cmd "$sc" --timeout 60 2>/dev/null) && {
@@ -967,6 +970,15 @@ cmd_systeminfo() {
     stop_app "$id"
     python3 -I "$HERE/lib/appsettings.py" "$f" "$si_mode" >/dev/null && ok "$(app_name "$id"): SystemInfo scan $si_mode"
   done
+  [[ $si_mode == fix ]] && return 0
+  # remembered for the launch wrapper, which enforces it before every launch
+  local envf="$STEAM_ROOT/3dmark-helper.env"
+  no_proc || {
+    touch "$envf"
+    sed -i '/^SI_SCAN=/d' "$envf"
+    [[ $si_mode == on ]] && echo "SI_SCAN=on" >>"$envf"
+  }
+  return 0
 }
 
 # Real title bars where the window manager can be told to override the app's

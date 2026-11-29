@@ -10,13 +10,15 @@ client on every desktop), OCR it with tesseract to *locate* the key cell, the
 copies the exact text to the clipboard, read it back, tick the checkbox (so the
 dialog no longer blocks every launch) and close the dialog. OCR is only used for
 coordinates, never for the key text itself.
-Needs: xdotool, imagemagick (import/convert), tesseract-ocr, xclip or xsel.
+Needs: xdotool, imagemagick (import/convert), tesseract-ocr, xclip or xsel;
+on Wayland ydotool (optional) closes the dialog.
 """
 
 import argparse
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,6 +94,54 @@ def ocr_words(tmp, wid):
     return words
 
 
+def ocr_key(tmp, wid, cell):
+    """Read the key text itself from the dialog. Used when the click did not reach the
+    clipboard: Steam's Chromium windows ignore synthetic clicks on Wayland."""
+    raw, crop = os.path.join(tmp, "k.xwd"), os.path.join(tmp, "k.png")
+    if run(["xwd", "-silent", "-id", wid, "-out", raw]).returncode != 0:
+        return ""
+    x, y = max(cell[3] - 10, 0), max(cell[4] - 15, 0)
+    run(
+        [
+            "convert",
+            "xwd:" + raw,
+            "-crop",
+            f"560x110+{x}+{y}",
+            "-colorspace",
+            "Gray",
+            "-resize",
+            "300%",
+            "-negate",
+            "-threshold",
+            "50%",
+            crop,
+        ]
+    )
+    r = run(
+        [
+            "tesseract",
+            crop,
+            "-",
+            "--psm",
+            "6",
+            "-c",
+            "tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-",
+        ]
+    )
+    key = re.sub(r"\s", "", r.stdout)
+    return key if KEY_RE.match(key) else ""
+
+
+def dismiss_with_escape():
+    run(["xdotool", "windowactivate", "--sync", WID])
+    time.sleep(0.5)
+    act = run(["xprop", "-root", "_NET_ACTIVE_WINDOW"]).stdout
+    if not shutil.which("ydotool") or not act.split():
+        return
+    if WID and int(WID, 16) == int(act.split()[-1], 16):  # only if Steam really has focus
+        run(["ydotool", "key", "1:1", "1:0"])  # KEY_ESC
+
+
 def open_from_launch_popup(tmp):
     """The launch-time CD key prompt hides behind the "Launching..." popup:
     press its "Open Steam" button so the dialog shows in the main window."""
@@ -160,6 +210,14 @@ def main():
             time.sleep(1)
             key = clipboard()
             if not KEY_RE.match(key):
+                key = ocr_key(tmp, WID, cells[0])
+                if key:
+                    # Wayland: synthetic clicks are ignored, so close the dialog with a real
+                    # Escape key press (ydotool, kernel uinput) into the focused Steam window
+                    dismiss_with_escape()
+                    print(key)
+                    return 0
+            if not key:
                 continue
             show = find(words, lambda t: t == "show")
             if show:  # checkbox sits left of "Don't show me this again"

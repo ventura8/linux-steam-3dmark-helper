@@ -78,11 +78,25 @@ NUC — Xubuntu 26.10 (XFCE, X11), Intel Core Ultra 7 255H / **Intel Arc 140T**,
 | 3DMark Port Royal | DXR | ✅ 787 | |
 | 3DMark Steel Nomad | DX12 | ❌ crash at start (vkd3d-proton 3.0) | ✅ **541** |
 | 3DMark 11 Performance | DX11 | | ✅ **P7820** (SystemInfo detects CPU/GPU) |
-| PCMark 10 | mixed | | testing |
+| PCMark 10 | mixed | | ⚠️ starts, runs workloads; the benchmark ends in ERROR at Video Conferencing (no H.264 encoder) |
 
-Laptop — Ubuntu 26.10 (GNOME, Wayland), RTX 3080 Mobile + Intel UHD, Snap Steam: testing.
+Laptop — Ubuntu 26.10 (GNOME, Wayland), Intel Core i9-11900H / **RTX 3080 Laptop GPU** (NVIDIA 615, PRIME offload), Snap Steam, Proton Experimental:
+
+| Test | API | Score |
+|---|---|---|
+| 3DMark Steel Nomad | DX12 | ✅ **2551** |
+| 3DMark Speed Way | DX12 Ultimate (RT) | ✅ **2603** |
+| 3DMark Time Spy | DX12 | ✅ **8688** |
+| 3DMark Time Spy Extreme | DX12 (4K) | ✅ **4785** |
+| 3DMark Port Royal | DXR | ✅ **6415** |
+| 3DMark Fire Strike | DX11 | ✅ **16249** |
+| 3DMark 11 Performance | DX11 | ✅ **P16616** (SystemInfo detects CPU/GPU) |
+
+Speed Way, widely reported as broken under Proton, runs on NVIDIA with the current Experimental build.
 
 Why Experimental is the default: in the current build (`experimental-11.0-20261123b`) the May 2026 "You need a DirectX 12 compatible GPU" regression ([Proton#4034](https://github.com/ValveSoftware/Proton/issues/4034)) is gone, Time Spy scores ~10 % higher and Steel Nomad runs. `PROTON_TOOL=proton_10` switches back.
+
+**PCMark 10:** the app, SystemInfo and the workloads run, but every PCMark 10 benchmark (Express, standard, Extended) includes **Video Conferencing**, which needs a Media Foundation **H.264 encoder**. Neither Proton Experimental nor GE-Proton 11-14 provides one (`Encoder warning: Failed to setup video`), so the run finishes with status ERROR and no score. Tested 2026-11-29 on the NUC; it will work once Proton gains an MF H.264 encoder.
 
 Report yours: `./3dmark-helper.sh logs` and open an issue.
 
@@ -104,7 +118,7 @@ One catch: with the **scan** enabled, 3DMark wrongly blocks Time Spy and Night R
 | | GNOME (Ubuntu) | XFCE (Xubuntu) | KDE Plasma (Kubuntu) | LXQt (Lubuntu) |
 |---|---|---|---|---|
 | Session | Wayland | X11 | Wayland (default) or X11 | X11 |
-| CD key | 1 click (Wayland blocks synthetic input) | automatic (OCR + click) | Wayland: 1 click · X11: automatic | automatic |
+| CD key | automatic (OCR; Escape via ydotool closes the dialog) | automatic (OCR + click) | automatic | automatic |
 | Menu entry + taskbar icon | ✅ `StartupWMClass=steam_app_<id>` | ✅ | ✅ (+ `kbuildsycoca6` refresh) | ✅ |
 | Clipboard | wl-paste | xclip/xsel | wl-paste / Klipper | xclip/xsel |
 | 3DMark title bar | none (Mutter can't override) | ✅ drawn by xfwm4 | ✅ KWin rule written by `titlebar` | ✅ Openbox (X11) / labwc (Wayland) rule written by `titlebar` |
@@ -114,7 +128,7 @@ Everything the helper does is desktop-neutral (XDG `.desktop`, hicolor icons, X1
 
 ## What still needs you
 
-Your **sudo password**, your **Steam login**, accepting each app's **EULA** in Steam, and — on Wayland only — one click on your CD key when Steam shows it.
+Your **sudo password**, your **Steam login** and accepting each app's **EULA** in Steam. CD keys are read automatically on X11 and Wayland; only if OCR fails does the helper ask for one click on the key.
 
 ## Troubleshooting
 
@@ -129,6 +143,8 @@ Your **sudo password**, your **Steam login**, accepting each app's **EULA** in S
 - **"Your CPU does not support SSSE3" on Time Spy / Night Raid** → SystemInfo scan is on: `./3dmark-helper.sh systeminfo off`.
 - **3DMark 11: "SystemInfo initialization failed"** → `./3dmark-helper.sh systeminfo fix`.
 - **App still "running" in Steam after closing / next launch says another session is running** → old launch options without the wrapper: `./3dmark-helper.sh setup <app>`. Steam allows one running app per account across all your PCs.
+- **Benchmark stuck on "Collecting System Info"** → SystemInfo scan is on. The launch wrapper now switches it off before every launch (re-run `./3dmark-helper.sh setup <app>` once to get the new wrapper); `systeminfo on` keeps it on.
+- **Long tests fail with `IDXGISwapChain::Present failed [0X87A0001]` or hang (GPU 0 %)** → the screen went idle/blank mid-run and the window counts as occluded. Stay at the machine, or for unattended runs on GNOME: `gnome-session-inhibit --inhibit idle sleep 3h &`.
 - **Steel Nomad "No result produced"** → you are on Proton 10: `./3dmark-helper.sh setup 3dmark` (Experimental).
 - **Steam starts but no window (headless / VNC)** → `./3dmark-helper.sh headless`; permanent: HDMI dummy plug or kernel arg `video=HDMI-A-1:1920x1080@60e`.
 - **Demo mode** → `./3dmark-helper.sh key 3dmark`.

@@ -26,7 +26,11 @@ jobs:
           sudo apt-get install -y shellcheck shfmt
           python3 -m venv /tmp/lint
           /tmp/lint/bin/pip install -r requirements-dev.txt
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.8/scripts/download-actionlint.bash) 1.7.8 /tmp/lint/bin
+          # actionlint release binary, pinned by SHA-256 (published checksums for v1.7.8)
+          curl -fsSL --proto '=https' -o /tmp/actionlint.tgz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.8/actionlint_1.7.8_linux_amd64.tar.gz
+          echo "be92c2652ab7b6d08425428797ceabeb16e31a781c07bc388456b4e592f3e36a  /tmp/actionlint.tgz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tgz -C /tmp/lint/bin actionlint
       - name: Version sync
         run: python3 scripts/sync-version.py --check
       - name: Shell (shellcheck, shfmt)

@@ -68,11 +68,13 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     k{key in prefix?} -->|yes| done([verify + done])
-    k -->|no| s{session}
-    s -->|X11: XFCE, LXQt, KDE-X11| ocr["steam://cdkeys/&lt;id&gt; → xwd capture → tesseract finds key cell → click copies → clipboard"]
-    s -->|Wayland: GNOME, KDE| one["open dialog, user clicks key once → clipboard"]
-    ocr --> w["winereg.py writes KeyCode (value via env, never in ps)"]
-    one --> w --> done
+    k -->|no| d["steam://cdkeys/&lt;id&gt; → xwd capture of Steam's window → tesseract finds key cell"]
+    d --> c["click the cell (X event to the window) → clipboard"]
+    c -->|X11: copied| w["winereg.py writes KeyCode (value via env, never in ps)"]
+    c -->|Wayland: Steam ignores synthetic clicks| o["OCR the key text (crop, ×3, A-Z0-9 whitelist, format check) → Escape via ydotool closes the dialog"]
+    o --> w
+    o -->|OCR fails| one["user clicks the key once → clipboard"] --> w
+    w --> done
 ```
 
 Key locations come from Steam's appinfo `legacykeyregistrylocation`: `Futuremark\3DMark` (+`UL\3DMark`), `Futuremark\3DMark11`; PCMark 10 has none (Steam ownership).
@@ -99,7 +101,7 @@ sequenceDiagram
 
 ## Desktop handling
 
-All integration is XDG/X11-generic: `.desktop` + hicolor icon (`StartupWMClass=steam_app_<id>`), cache refresh (`update-desktop-database`, `gtk-update-icon-cache`, `kbuildsycoca6/5`, `xdg-desktop-menu`), window capture with `xwd` on Steam's own window (works under XWayland too). Only input differs: X11 sessions (XFCE, LXQt, KDE on X11) accept synthetic clicks, so CD keys are fully automatic; Wayland compositors (GNOME, KDE Wayland) block them, so the user clicks once.
+All integration is XDG/X11-generic: `.desktop` + hicolor icon (`StartupWMClass=steam_app_<id>`), cache refresh (`update-desktop-database`, `gtk-update-icon-cache`, `kbuildsycoca6/5`, `xdg-desktop-menu`), window capture with `xwd` on Steam's own window (works under XWayland too). Only input differs. X11 sessions (XFCE, LXQt, KDE on X11) accept synthetic clicks everywhere. On Wayland (GNOME, KDE) global synthetic input is blocked, but an X event sent to a specific XWayland window still reaches Wine apps (3DMark/PCMark UIs), while Steam's Chromium UI ignores it; there the CD key is read by OCR and the dialog closed with a real Escape key press (ydotool). Unattended benchmark runs also need the display kept awake (`gnome-session-inhibit --inhibit idle`), otherwise DXGI reports the window occluded.
 
 ## Key decisions
 

@@ -134,3 +134,20 @@ setup() {
   XDG_CURRENT_DESKTOP=XFCE run detect_desktop
   [ "$output" = xfce ]
 }
+
+@test "APP_PROC matches the Wine process, not the Linux launch command" {
+  pat=$(grep -o "'^\[A-Za-z\]:\[^/\]\*bin.x64.3DMark\[.\]exe'" "$ROOT/3dmark-helper.sh" | head -1 | tr -d "'")
+  [ -n "$pat" ]
+  echo 'S:\steamapps\common\3DMark\bin\x64\3DMark.exe' | grep -Eq "$pat"
+  ! echo '/bin/bash /x/Steam/3dmark-helper-launch.sh /x/common/3DMark/bin/x64/3DMark.exe' | grep -Eq "$pat"
+  ! echo 'c:\windows\system32\steam.exe /x/common/3DMark/bin/x64/3DMark.exe' | grep -Eq "$pat"
+}
+
+@test "launch wrapper turns the SystemInfo scan off before launch" {
+  d="$TMP/compat/pfx/drive_c/users/steamuser/AppData/Local/UL/3DMark"
+  mkdir -p "$d"
+  echo '[{"SCAN_SYSTEM_INFO":true},{"HARDWARE_MONITORING":true}]' >"$d/app-settings.json"
+  STEAM_COMPAT_DATA_PATH="$TMP/compat" bash "$ROOT/lib/launch-wrapper.sh" true
+  run cat "$d/app-settings.json"
+  [ "$output" = '[{"SCAN_SYSTEM_INFO":false},{"HARDWARE_MONITORING":false}]' ]
+}

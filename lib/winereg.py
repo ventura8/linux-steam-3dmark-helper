@@ -113,9 +113,7 @@ def mirror_wow64(lines, match):
     # compare on unescaped text so callers pass normal Windows paths (C:\\a\\b, not C:\\\\a)
     needle = match.replace("\\\\", "\\").lower()
     wanted = {
-        k
-        for k, idx in blocks.items()
-        if any(needle in lines[j].replace("\\\\", "\\").lower() for j in idx)
+        k for k, idx in blocks.items() if any(needle in lines[j].replace("\\\\", "\\").lower() for j in idx)
     }
     # interfaces whose typelib/proxy points at a wanted class's typelib
     libs = set()
