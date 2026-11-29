@@ -87,7 +87,7 @@ cp -a $root/. %{buildroot}/
 /usr/share/$pkg
 /usr/bin/3dmark-helper
 EOF
-rpmbuild --quiet --define "_topdir $top" --define "use_source_date_epoch_as_buildtime 1" \
+rpmbuild --quiet --define "_topdir $top" --define "_buildhost reproducible" --define "use_source_date_epoch_as_buildtime 1" \
   --define "clamp_mtime_to_source_date_epoch 1" --define "__os_install_post %{nil}" \
   -bb "$top/SPECS/$pkg.spec"
 cp "$top/RPMS/noarch/"*.rpm dist/

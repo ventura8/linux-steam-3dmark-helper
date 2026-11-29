@@ -322,6 +322,10 @@ cmd_doctor() {
 }
 
 cmd_deps() {
+  if ! command -v apt-get >/dev/null || ! command -v dpkg >/dev/null; then
+    warn "no apt/dpkg (RPM-based distro?): install 32-bit Vulkan (e.g. Fedora: vulkan-loader.i686 mesa-vulkan-drivers.i686), python3-pillow, xdotool, tesseract and Steam yourself"
+    return 0
+  fi
   info "Installing system dependencies (needs sudo)"
   detect_gpus
   local pkgs=(libvulkan1 libvulkan1:i386 mesa-vulkan-drivers mesa-vulkan-drivers:i386 vulkan-tools python3 curl python3-pil pciutils xclip xsel wl-clipboard xdotool x11-apps imagemagick tesseract-ocr)
@@ -364,6 +368,7 @@ cmd_install_steam() {
     ok "Steam already installed ($STEAM_KIND)"
     return 0
   fi
+  command -v apt-get >/dev/null || die "Steam not found: install it with your distribution's package manager (e.g. Fedora: dnf install steam), log in once, then re-run"
   info "Installing Steam (official Valve installer package from Ubuntu multiverse)"
   confirm "Install steam-installer via apt?" || return 1
   sudo add-apt-repository -y multiverse >/dev/null 2>&1 || true

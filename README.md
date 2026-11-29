@@ -18,10 +18,11 @@ One script that takes a fresh Ubuntu / Xubuntu / Kubuntu / Lubuntu (26.10; GNOME
 >
 > 3DMark, Time Spy, Fire Strike, Port Royal, Night Raid, Speed Way, Steel Nomad and related names are trademarks of UL Solutions Inc. Steam, Proton and Steam Deck are trademarks of Valve Corporation. This is an unofficial community project, not affiliated with or endorsed by UL Solutions or Valve.
 
-Install the package from the [latest release](https://github.com/ventura8/linux-steam-3dmark-helper/releases/latest) (`.deb` for Ubuntu/Debian, `.rpm` for Fedora/openSUSE), then run it. The automatic `deps` and Steam-install steps use apt; on RPM distros install Steam and 32-bit Vulkan yourself first.
+Install the package from the [latest release](https://github.com/ventura8/linux-steam-3dmark-helper/releases/latest) (`.deb` for Ubuntu/Debian, `.rpm` for Fedora/openSUSE), then run it. The automatic `deps` and Steam-install steps use apt; on RPM distros they are skipped, so install Steam and 32-bit Vulkan yourself first.
 
 ```bash
-sudo apt install ./linux-steam-3dmark-helper_*_all.deb      # or: sudo dnf install ./linux-steam-3dmark-helper-*.noarch.rpm
+sudo apt install ./linux-steam-3dmark-helper_*_all.deb      # Fedora: sudo dnf install ./linux-steam-3dmark-helper-*.noarch.rpm
+                                                            # openSUSE: sudo zypper install ./linux-steam-3dmark-helper-*.noarch.rpm
 3dmark-helper                 # = install: deps → Steam → login → apps → tests → configure
 ```
 
