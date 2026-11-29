@@ -194,12 +194,15 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
     z.writestr("com/futuremark/choros/service/ProductStateServiceImpl.class", cls)
 PY
-  run python3 -I "$ROOT/lib/chorospatch.py" "$jar" --check
+  run python3 -I "$ROOT/lib/chorospatch.py" --check <"$jar"
   [ "$status" -eq 3 ]
-  run python3 -I "$ROOT/lib/chorospatch.py" "$jar"
-  [ "$output" = patched ]
-  run python3 -I "$ROOT/lib/chorospatch.py" "$jar"
-  [ "$output" = "already patched" ]
+  python3 -I "$ROOT/lib/chorospatch.py" <"$jar" >"$jar.new"
+  mv "$jar.new" "$jar"
+  run python3 -I "$ROOT/lib/chorospatch.py" --check <"$jar"
+  [ "$status" -eq 0 ]
+  run python3 -I "$ROOT/lib/chorospatch.py" <"$jar"
+  [ "$status" -eq 4 ] # already patched: nothing written
+  [ -z "$output" ]
   run python3 -I -c 'import sys, zipfile; d = zipfile.ZipFile(sys.argv[1]).read("com/futuremark/choros/service/ProductStateServiceImpl.class"); print(d[20:28].hex())' "$jar"
   [ "$output" = 04009a004ab20102 ]
 }

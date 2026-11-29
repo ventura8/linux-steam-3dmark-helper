@@ -18,7 +18,13 @@ env_file="$(dirname "$0")/3dmark-helper.env"
 jar=${STEAM_COMPAT_INSTALL_PATH:+$STEAM_COMPAT_INSTALL_PATH/bin/x64/choros.jar}
 if [[ -n $jar && -f $jar && -f "$(dirname "$0")/3dmark-helper-chorospatch.py" ]] &&
   grep -qw ssse3 /proc/cpuinfo && grep -qw sse4_2 /proc/cpuinfo; then
-  python3 -I "$(dirname "$0")/3dmark-helper-chorospatch.py" "$jar" >/dev/null 2>&1 || true
+  # stdin -> stdout patcher; a unique temporary file next to the jar, then moved into place
+  if tmp=$(mktemp "$(dirname "$jar")/.choros-XXXXXX.jar"); then
+    if python3 -I "$(dirname "$0")/3dmark-helper-chorospatch.py" <"$jar" >"$tmp" 2>/dev/null; then
+      chmod --reference="$jar" "$tmp" && mv -f "$tmp" "$jar"
+    fi
+    rm -f "$tmp"
+  fi
 fi
 
 # `3dmark-helper.sh systeminfo off` sets SI_SCAN=off: then keep UL SystemInfo's scan off.

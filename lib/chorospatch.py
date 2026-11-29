@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Let 3DMark run Time Spy / Night Raid with the SystemInfo scan on under Proton.
 
-usage: chorospatch.py CHOROS_JAR [--check]
+usage: chorospatch.py [--check] <choros.jar >patched.jar
+
+Reads 3DMark's launcher jar on stdin and writes the patched jar to stdout; the caller
+writes it next to the original and moves it into place (no file paths are taken).
 
 UL SystemInfo learns the CPU's instruction sets from the CPUID SDK, which needs its
 kernel driver (cpuz165.sys). Wine can't run that driver, so SystemInfo reports no
@@ -12,14 +15,13 @@ was not found (`iload 4; ifne <skip>`); this makes that branch unconditional.
 Only use it on a CPU that really has the instruction sets (the helper checks
 /proc/cpuinfo first).
 
-Exit status: 0 patched (or already patched), 1 patch site not found, 2 usage.
-With --check: 0 if patched, 3 if not yet patched.
+Exit status: 0 patched jar written, 4 already patched (nothing written),
+1 patch site not found, 2 usage. With --check: 0 if patched, 3 if not yet patched.
 """
 
-import os
+import io
 import re
 import sys
-import tempfile
 import warnings
 import zipfile
 
@@ -44,34 +46,25 @@ def patch_class(data):
 
 
 def main(argv):
-    if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--check"):
+    check = argv[1:] == ["--check"]
+    if argv[1:] and not check:
         print(__doc__, file=sys.stderr)
         return 2
-    jar = argv[1]
-    with zipfile.ZipFile(jar) as z:
+    with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
         try:
             patched, done = patch_class(z.read(CLASS))
         except (KeyError, ValueError) as e:
             print(f"not patched: {e}", file=sys.stderr)
             return 1
-        if len(argv) == 3:
+        if check:
             return 0 if done else 3
         if done:
-            print("already patched")
-            return 0
-        # a unique temporary file next to the jar: concurrent runs never share one
-        fd, tmp = tempfile.mkstemp(
-            prefix=".choros-", suffix=".jar", dir=os.path.dirname(os.path.abspath(jar))
-        )
-        try:
-            with os.fdopen(fd, "wb") as f, zipfile.ZipFile(f, "w") as out:
-                for info in z.infolist():
-                    out.writestr(info, patched if info.filename == CLASS else z.read(info))
-            os.replace(tmp, jar)
-        except BaseException:
-            os.unlink(tmp)
-            raise
-    print("patched")
+            return 4
+        out_buf = io.BytesIO()
+        with zipfile.ZipFile(out_buf, "w") as out:
+            for info in z.infolist():
+                out.writestr(info, patched if info.filename == CLASS else z.read(info))
+    sys.stdout.buffer.write(out_buf.getvalue())
     return 0
 
 

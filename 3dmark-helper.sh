@@ -1079,13 +1079,26 @@ si_fix_prefix() {
 # kernel driver), so 3DMark would block Time Spy/Night Raid ("CPU does not support
 # SSSE3"). On a CPU that has them, lib/chorospatch.py drops that check from the launcher.
 SI_EXES=(EasyFMSI.exe FMSIScan.exe FMSISvc.exe FMSIX.exe FMSIDiag.exe FMSICompat.exe)
+# patch a jar with a stdin->stdout patcher: a unique temporary file next to it, then
+# moved into place (concurrent runs never share a file). Exit 4 = already patched.
+patch_jar() { # JAR PATCHER
+  local jar=$1 tmp rc=0
+  tmp=$(mktemp "$(dirname "$jar")/.choros-XXXXXX.jar") || return 1
+  python3 -I "$2" <"$jar" >"$tmp" || rc=$?
+  if ((rc == 0)); then
+    chmod --reference="$jar" "$tmp" && mv -f "$tmp" "$jar"
+  else
+    rm -f "$tmp"
+    ((rc == 4))
+  fi
+}
 choros_patch() {
   local m jar
   grep -qw ssse3 /proc/cpuinfo && grep -qw sse4_2 /proc/cpuinfo || return 0
   m=$(app_manifest "$APP_3DMARK") || return 0
   jar="$(dirname "$m")/common/3DMark/bin/x64/choros.jar"
   [[ -f $jar ]] || return 0
-  if python3 -I "$HERE/lib/chorospatch.py" "$jar" >/dev/null; then
+  if patch_jar "$jar" "$HERE/lib/chorospatch.py"; then
     ok "3DMark: CPU instruction-set check adjusted for SystemInfo under Wine"
   else
     warn "3DMark: launcher changed, CPU check not patched (Time Spy may be blocked with the scan on)"
