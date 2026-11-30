@@ -135,6 +135,8 @@ flowchart LR
 | Web Browsing: a batch times out on a white Chromium window | ANGLE on Direct3D 11 (through DXVK) often never presents a frame, so `requestAnimationFrame` never fires | `compat/version` (loaded by chrome.exe) adds `--use-angle=vulkan` to PCMark's Chromium; Wine caches the command line, so `GetCommandLineW` is redirected |
 | App Start-up: AutoIt hangs moving Firefox's window | `GetProcessMitigationPolicy` is a stub returning success without writing; Firefox reads garbage, decides win32k is locked down and stops pumping window messages | `compat/cryptbase` (loaded with Firefox's mozglue) makes it report "no mitigations" |
 | "process exitcode -2" after every batch | Wine Mono's `Process.CloseMainWindow()` is a stub: `TerminateProcess(handle, -2)` | prefix-local Wine Mono (symlink mirror, `lib/monopatch.py`) whose `System.dll` exits with 0 there |
+| Productivity: "Failed to create LibreOffice ServiceManager" after PCMark killed LibreOffice | Wine's `rpcss` keeps a dead server's COM class registration | patched `rpcss.exe` (`compat/wine/rpcss-dead-servers.patch`) drops registrations of exited processes; used only with the Proton build it was made from |
+| Writing: LibreOffice cold start > 30 s (Wine's COM limit), each edit ~70 s | inside Steam's runtime container, LibreOffice's Skia renderer over Vulkan stalls (outside it, the same script runs 5–10× faster than the limits) | `SAL_DISABLESKIA=1` in the helper's environment file: LibreOffice uses its classic renderer |
 | benchmark stuck on "Collecting System Info" | SystemInfo scan under Proton | launch wrapper writes scan-off settings (PCMark's file is empty) |
 
 The wrappers are tiny MinGW DLLs (`compat/build.sh`; built and committed, rebuilt by CI). Each
