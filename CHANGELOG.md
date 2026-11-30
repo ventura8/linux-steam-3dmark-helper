@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+### Fixed
+
+- PCMark 10 Productivity: after PCMark killed LibreOffice, later starts failed with "Failed to create LibreOffice ServiceManager". Wine's COM service kept the killed server's registration; a patched `rpcss.exe` (PCMark 10 prefix only, `compat/wine/rpcss-dead-servers.patch`) drops registrations of processes that exited, as Windows does.
+
 ## [0.4.1] - 2026-11-30
 
 ### Fixed
