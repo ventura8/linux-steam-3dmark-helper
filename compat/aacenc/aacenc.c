@@ -110,6 +110,10 @@ static HRESULT make_pcm_type(UINT32 rate, UINT32 channels, IMFMediaType **out)
 static void close_codec(struct encoder *e)
 {
     avcodec_free_context(&e->ctx);
+    /* the PCM buffer is sized in frames of the old channel count: drop it */
+    free(e->pcm);
+    e->pcm = NULL;
+    e->pcm_cap = 0;
     e->pcm_frames = 0;
     e->have_base = e->draining = e->sent_eof = FALSE;
     e->out_frames = 0;

@@ -18,7 +18,7 @@
 #include <mftransform.h>
 #include <shlwapi.h>
 
-#define LOG(...) do { char log_[256]; wsprintfA(log_, "3dmark-helper mf: " __VA_ARGS__); OutputDebugStringA(log_); } while (0)
+#define LOG(...) do { char log_[1100]; wsprintfA(log_, "3dmark-helper mf: " __VA_ARGS__); OutputDebugStringA(log_); } while (0) /* wsprintf writes at most 1024 */
 
 HRESULT WINAPI wine_MFCreateTopologyNode(MF_TOPOLOGY_TYPE type, IMFTopologyNode **node);
 HRESULT WINAPI wine_MFCreateTopology(IMFTopology **topology);
@@ -456,7 +456,7 @@ static HRESULT STDMETHODCALLTYPE sink_set_clock(IMFMediaSink *iface, IMFPresenta
         IMFPresentationClock_RemoveClockStateSink(clocks[slot].clock, state);
         IMFPresentationClock_Release(clocks[slot].clock);
     }
-    clocks[slot].sink = iface;
+    clocks[slot].sink = clock ? iface : NULL; /* detaching frees the slot */
     if ((clocks[slot].clock = clock))
     {
         IMFPresentationClock_AddRef(clock);
@@ -549,8 +549,16 @@ static HRESULT open_out_file(LPCWSTR url, struct out_file **out)
          * never closed); it shares delete access, so move that file aside and start anew */
         static LONG counter;
         WCHAR aside[MAX_PATH];
-        wsprintfW(aside, L"%s.%u.old", url, (UINT)InterlockedIncrement(&counter));
-        if (MoveFileExW(url, aside, MOVEFILE_REPLACE_EXISTING))
+        BOOL moved = FALSE;
+        UINT tries;
+        /* never replace an earlier moved-aside file */
+        for (tries = 0; tries < 100 && !moved; tries++)
+        {
+            wsprintfW(aside, L"%s.%u.old", url, (UINT)InterlockedIncrement(&counter));
+            moved = MoveFileExW(url, aside, 0);
+            if (!moved && GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) break;
+        }
+        if (moved)
             hr = SHCreateStreamOnFileEx(url, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_NONE,
                     FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &f->inner);
         LOG("output file in use, moved aside: %08lx\n", hr);
@@ -780,6 +788,13 @@ static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMF
         sink_times[k].next = time + duration;
     }
     hr = wine_process_sample(iface, sample);
+    /* Wine starts the sink on a work item: a sample that arrives just before that ran is
+     * refused; give it a moment instead of losing it (and with it the next request) */
+    for (i = 0; hr == MF_E_INVALIDREQUEST && i < 100; i++)
+    {
+        Sleep(10);
+        hr = wine_process_sample(iface, sample);
+    }
 
     if (SUCCEEDED(hr)) IMFStreamSink_QueueEvent(iface, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
     return hr;
@@ -907,8 +922,8 @@ static HRESULT add_branch(IMFTopology *topology, IMFMediaSource *source, IMFPres
         if (FAILED(hr = wine_MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &enc))) goto done;
         IMFTopologyNode_SetObject(enc, (IUnknown *)encoder);
         IMFTopology_AddNode(topology, enc);
-        IMFTopologyNode_ConnectOutput(src, 0, enc, 0);
-        hr = IMFTopologyNode_ConnectOutput(enc, 0, out, 0);
+        if (SUCCEEDED(hr = IMFTopologyNode_ConnectOutput(src, 0, enc, 0)))
+            hr = IMFTopologyNode_ConnectOutput(enc, 0, out, 0);
     }
     else hr = IMFTopologyNode_ConnectOutput(src, 0, out, 0);
 done:
@@ -938,7 +953,18 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
     if (!source || !url || !profile || !out) return E_POINTER;
     *out = NULL;
     if (profile->container)
+    {
+        GUID container;
         IMFAttributes_GetUINT32(profile->container, &MF_TRANSCODE_TOPOLOGYMODE, &mode);
+        /* only the MPEG-4 container is implemented (Wine's MPEG-4 sink) */
+        if (SUCCEEDED(IMFAttributes_GetGUID(profile->container, &MF_TRANSCODE_CONTAINERTYPE, &container))
+                && !IsEqualGUID(&container, &MFTranscodeContainerType_MPEG4))
+        {
+            LOG("unsupported transcode container\n");
+            hr = MF_E_TRANSCODE_NO_CONTAINERTYPE;
+            goto done;
+        }
+    }
     if (FAILED(hr = IMFMediaSource_CreatePresentationDescriptor(source, &pd))) goto done;
     IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &count);
     for (i = 0; i < count; i++)
