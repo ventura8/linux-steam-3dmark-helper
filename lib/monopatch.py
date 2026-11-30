@@ -92,8 +92,10 @@ def main(argv):
     if not os.path.basename(src).startswith("wine-mono-") or not dst.endswith(
         os.path.join("drive_c", "windows", "mono", "mono-2.0")
     ):
-        print("expected WINE_MONO_DIR=.../wine-mono-*, PREFIX_MONO_DIR=.../windows/mono/mono-2.0",
-              file=sys.stderr)
+        print(
+            "expected WINE_MONO_DIR=.../wine-mono-*, PREFIX_MONO_DIR=.../windows/mono/mono-2.0",
+            file=sys.stderr,
+        )
         return 2
     marker = os.path.join(dst, ".source")
     if os.path.exists(marker):
