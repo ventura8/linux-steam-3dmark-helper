@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.4.0
+VERSION=0.4.1
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -243,16 +243,14 @@ launch_options() {
     env+=(DRI_PRIME=1)
   fi
   [[ $app == "$APP_3DMARK" ]] && env+=("VKD3D_CONFIG=dxr,dxr11")
-  [[ ${OSMESA:-0} == 1 ]] && {
-    local p="${env[*]}"
-    echo "${p:+$p }%command% --use-gl=osmesa"
-    return
-  }
+  # extra arguments for the app's (Chromium-based) UI, e.g. UI_ARGS=--use-angle=vulkan
+  local extra=${UI_ARGS:-}
+  [[ ${OSMESA:-0} == 1 ]] && extra="--use-gl=osmesa${extra:+ $extra}"
   local wrap=""
   [[ ${NO_WRAPPER:-0} == 1 ]] || wrap=$(install_wrapper || true)
   [[ -n $wrap ]] && env+=("APP_PROC='$(app_proc "$app")'")
   local pre="${env[*]}"
-  echo "${pre:+$pre }${wrap:+\"$wrap\" }%command%"
+  echo "${pre:+$pre }${wrap:+\"$wrap\" }%command%${extra:+ $extra}"
 }
 
 # ---------- commands ----------

@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-30
+
+### Fixed
+
+- 3DMark could hang before its UI appeared (seen on Xfce): the launcher's Java splash made AWT message 3DMark.exe, which waits without pumping messages. `lib/chorospatch.py` now keeps the splash hidden.
+- `launch-options` with `OSMESA=1` no longer drops the helper's launch wrapper; `UI_ARGS` adds extra CEF arguments.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
