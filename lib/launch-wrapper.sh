@@ -79,6 +79,25 @@ if [[ -n $s32 && -f $h/3dmark-helper-rpcss.exe && -f $h/3dmark-helper-rpcss.base
     fi
   done
 fi
+# PCMark 10 Video Editing: keep the helper's Wine OpenCL next to Proton's DLLs (Proton
+# updates replace opencl.so) and the native OpenCL.dll forwarder in the prefix.
+s32=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32}
+if [[ -n $s32 && -f $s32/opencl_wine.dll && -f $h/3dmark-helper-opencl.so ]]; then
+  for a in "$@"; do
+    p=${a%/proton}/files/lib/wine
+    [[ $a == */proton && -d $p/x86_64-unix ]] || continue
+    cmp -s "$h/3dmark-helper-opencl.so" "$p/x86_64-unix/opencl.so" || install -m644 "$h/3dmark-helper-opencl.so" "$p/x86_64-unix/opencl.so"
+    cmp -s "$h/3dmark-helper-opencl_wine.dll" "$p/x86_64-windows/opencl_wine.dll" ||
+      install -m644 "$h/3dmark-helper-opencl_wine.dll" "$p/x86_64-windows/opencl_wine.dll"
+    mkdir -p "$p/x86_64-unix/opencl-vendors"
+    for icd in /etc/OpenCL/vendors/*.icd; do
+      [[ -f $icd ]] && { cmp -s "$icd" "$p/x86_64-unix/opencl-vendors/${icd##*/}" || install -m644 "$icd" "$p/x86_64-unix/opencl-vendors/"; }
+    done
+  done
+  if [[ -L $s32/opencl.dll ]] || ! cmp -s "$h/3dmark-helper-opencl.dll" "$s32/opencl.dll"; then
+    rm -f "$s32/opencl.dll" && install -m644 "$h/3dmark-helper-opencl.dll" "$s32/opencl.dll"
+  fi
+fi
 # PCMark 10 Video Conferencing: keep the Media Foundation wrappers in place (Proton re-links
 # its own DLLs on prefix upgrades) and their copies of Proton's DLLs current.
 s32=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32}

@@ -5,6 +5,7 @@
 #   compat/userenv/userenv.dll forwards to userenv_wine.dll (Proton's userenv)
 #   compat/cryptbase/cryptbase.dll forwards to cryptbase_wine.dll (Proton's cryptbase)
 #   compat/version/version.dll forwards to version_wine.dll (Proton's version)
+#   compat/opencl/opencl.dll   native OpenCL.dll, forwards to opencl_wine.dll (compat/wine-opencl)
 #   compat/wtsapi32/wtsapi32.dll (32-bit) forwards to wtsapi32_wine.dll; gives UL SystemInfo the real SMBIOS table
 # The DLLs are committed so users need no cross compiler; CI rebuilds them from source.
 # exports.txt in each folder lists what is forwarded (regenerate with lib/peexports.py).
@@ -37,6 +38,7 @@ build() { # name, own exports, functions the wrapper imports from <name>_wine.dl
 
 build mfplat "MFCreateVideoMediaTypeFromBitMapInfoHeaderEx MFCreateEventQueue" \
   "MFCreateVideoMediaTypeFromSubtype MFGetStrideForBitmapInfoHeader MFCalculateImageSize MFCreateEventQueue MFCreateMediaEvent"
+build opencl "" ""
 build mf "MFCreateTopoLoader MFGetService MFCreateMediaSession MFCreateTranscodeProfile MFCreateTranscodeTopology MFTranscodeGetAudioOutputAvailableTypes" \
   "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession MFCreateTopology MFCreateMPEG4MediaSink MFTranscodeGetAudioOutputAvailableTypes"
 build userenv "DeriveAppContainerSidFromAppContainerName" ""

@@ -262,6 +262,45 @@ static HRESULT STDMETHODCALLTYPE encoder_set_input(IMFTransform *iface, DWORD id
     return hr;
 }
 
+/* After the decoder's format change its frames carry no time stamps; the encoder passes
+ * that on and the MPEG-4 muxer stops ("Buffer has no PTS"). A frame without a time gets
+ * the next slot of the frame rate, counted from the last stamped frame. */
+static HRESULT (STDMETHODCALLTYPE *wine_encoder_process_input)(IMFTransform *, DWORD, IMFSample *, DWORD);
+static struct { IMFTransform *mft; LONGLONG next; } stamps[4];
+
+static HRESULT STDMETHODCALLTYPE encoder_process_input(IMFTransform *iface, DWORD id, IMFSample *sample, DWORD flags)
+{
+    LONGLONG time, duration = 0;
+    IMFMediaType *type;
+    UINT64 rate;
+    UINT i, slot = 0;
+
+    for (i = 0; i < ARRAYSIZE(stamps); i++)
+        if (stamps[i].mft == iface || !stamps[i].mft) { slot = i; break; }
+    stamps[slot].mft = iface;
+    if (sample)
+    {
+        if (FAILED(IMFSample_GetSampleDuration(sample, &duration)) || duration <= 0)
+        {
+            duration = 333333;
+            if (SUCCEEDED(IMFTransform_GetInputCurrentType(iface, id, &type)))
+            {
+                if (SUCCEEDED(IMFMediaType_GetUINT64(type, &MF_MT_FRAME_RATE, &rate)) && (UINT32)rate && rate >> 32)
+                    duration = 10000000LL * (UINT32)rate / (rate >> 32);
+                IMFMediaType_Release(type);
+            }
+            IMFSample_SetSampleDuration(sample, duration);
+        }
+        if (FAILED(IMFSample_GetSampleTime(sample, &time)))
+        {
+            time = stamps[slot].next;
+            IMFSample_SetSampleTime(sample, time);
+        }
+        stamps[slot].next = time + duration;
+    }
+    return wine_encoder_process_input(iface, id, sample, flags);
+}
+
 static void patch(void **slot, void *impl);
 
 /* first encoder MFT producing `type`, with its output type already set */
@@ -292,6 +331,8 @@ static HRESULT create_encoder(IMFMediaType *type, BOOL video, BOOL hardware, IMF
                     patch((void **)&mft->lpVtbl->SetOutputType, (void *)encoder_set_output);
                     wine_encoder_set_input = mft->lpVtbl->SetInputType;
                     patch((void **)&mft->lpVtbl->SetInputType, (void *)encoder_set_input);
+                    wine_encoder_process_input = mft->lpVtbl->ProcessInput;
+                    patch((void **)&mft->lpVtbl->ProcessInput, (void *)encoder_process_input);
                 }
                 *out = mft;
             }
@@ -334,8 +375,6 @@ static HRESULT STDMETHODCALLTYPE sink_type_set(IMFMediaTypeHandler *iface, IMFMe
  * presentation clock (it starts accepting samples on OnClockStart). */
 static struct { IMFMediaSink *sink; IMFPresentationClock *clock; } clocks[8];
 
-/* sinks finalized at end of presentation (see stream_place_marker) */
-static struct { IMFMediaSink *sink; LONG ended; BOOL finalized; } finals[8];
 
 static HRESULT STDMETHODCALLTYPE sink_characteristics(IMFMediaSink *iface, DWORD *flags)
 {
@@ -382,16 +421,123 @@ static HRESULT STDMETHODCALLTYPE sink_get_clock(IMFMediaSink *iface, IMFPresenta
     return MF_E_NO_CLOCK;
 }
 
+/* The output file: a stream that shares the file and is closed once the sink is
+ * finalized (Wine's file byte stream can't be closed, and the app opens the file right
+ * after MESessionEnded). */
+struct out_file
+{
+    IStream IStream_iface;
+    LONG refcount;
+    IStream *inner;             /* NULL once closed */
+    IMFMediaSink *sink;
+};
+static struct out_file *out_files[8];
+
+static struct out_file *out_impl(IStream *iface) { return CONTAINING_RECORD(iface, struct out_file, IStream_iface); }
+#define INNER(i) (out_impl(i)->inner)
+static HRESULT STDMETHODCALLTYPE of_QueryInterface(IStream *i, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_IStream) || IsEqualIID(riid, &IID_ISequentialStream) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        IStream_AddRef((IStream *)(*obj = i));
+        return S_OK;
+    }
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE of_AddRef(IStream *i) { return InterlockedIncrement(&out_impl(i)->refcount); }
+static ULONG STDMETHODCALLTYPE of_Release(IStream *i)
+{
+    struct out_file *f = out_impl(i);
+    ULONG ref = InterlockedDecrement(&f->refcount);
+    UINT k;
+    if (!ref)
+    {
+        for (k = 0; k < ARRAYSIZE(out_files); k++) if (out_files[k] == f) out_files[k] = NULL;
+        if (f->inner) IStream_Release(f->inner);
+        HeapFree(GetProcessHeap(), 0, f);
+    }
+    return ref;
+}
+static HRESULT STDMETHODCALLTYPE of_Read(IStream *i, void *b, ULONG n, ULONG *r) { return INNER(i) ? IStream_Read(INNER(i), b, n, r) : STG_E_REVERTED; }
+static HRESULT STDMETHODCALLTYPE of_Write(IStream *i, const void *b, ULONG n, ULONG *w) { return INNER(i) ? IStream_Write(INNER(i), b, n, w) : STG_E_REVERTED; }
+static HRESULT STDMETHODCALLTYPE of_Seek(IStream *i, LARGE_INTEGER m, DWORD o, ULARGE_INTEGER *p) { return INNER(i) ? IStream_Seek(INNER(i), m, o, p) : STG_E_REVERTED; }
+static HRESULT STDMETHODCALLTYPE of_SetSize(IStream *i, ULARGE_INTEGER n) { return INNER(i) ? IStream_SetSize(INNER(i), n) : STG_E_REVERTED; }
+static HRESULT STDMETHODCALLTYPE of_CopyTo(IStream *i, IStream *d, ULARGE_INTEGER n, ULARGE_INTEGER *r, ULARGE_INTEGER *w) { return INNER(i) ? IStream_CopyTo(INNER(i), d, n, r, w) : STG_E_REVERTED; }
+static HRESULT STDMETHODCALLTYPE of_Commit(IStream *i, DWORD f) { return INNER(i) ? IStream_Commit(INNER(i), f) : S_OK; }
+static HRESULT STDMETHODCALLTYPE of_Revert(IStream *i) { return INNER(i) ? IStream_Revert(INNER(i)) : S_OK; }
+static HRESULT STDMETHODCALLTYPE of_LockRegion(IStream *i, ULARGE_INTEGER o, ULARGE_INTEGER n, DWORD t) { return STG_E_INVALIDFUNCTION; }
+static HRESULT STDMETHODCALLTYPE of_UnlockRegion(IStream *i, ULARGE_INTEGER o, ULARGE_INTEGER n, DWORD t) { return STG_E_INVALIDFUNCTION; }
+static HRESULT STDMETHODCALLTYPE of_Stat(IStream *i, STATSTG *st, DWORD f) { return INNER(i) ? IStream_Stat(INNER(i), st, f) : STG_E_REVERTED; }
+static HRESULT STDMETHODCALLTYPE of_Clone(IStream *i, IStream **c) { return E_NOTIMPL; }
+static IStreamVtbl of_vtbl = { of_QueryInterface, of_AddRef, of_Release, of_Read, of_Write, of_Seek, of_SetSize,
+    of_CopyTo, of_Commit, of_Revert, of_LockRegion, of_UnlockRegion, of_Stat, of_Clone };
+
+static HRESULT open_out_file(LPCWSTR url, struct out_file **out)
+{
+    struct out_file *f;
+    HRESULT hr;
+    UINT k;
+
+    if (!(f = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*f)))) return E_OUTOFMEMORY;
+    f->IStream_iface.lpVtbl = &of_vtbl;
+    f->refcount = 1;
+    hr = SHCreateStreamOnFileEx(url, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_NONE,
+            FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &f->inner);
+    if (hr == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) && lstrlenW(url) < MAX_PATH - 16)
+    {
+        /* a source that read this file earlier still holds it (Wine's file byte stream is
+         * never closed); it shares delete access, so move that file aside and start anew */
+        static LONG counter;
+        WCHAR aside[MAX_PATH];
+        wsprintfW(aside, L"%s.%u.old", url, (UINT)InterlockedIncrement(&counter));
+        if (MoveFileExW(url, aside, MOVEFILE_REPLACE_EXISTING))
+            hr = SHCreateStreamOnFileEx(url, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_NONE,
+                    FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &f->inner);
+        LOG("output file in use, moved aside: %08lx\n", hr);
+    }
+    if (FAILED(hr))
+    {
+        HeapFree(GetProcessHeap(), 0, f);
+        return hr;
+    }
+    for (k = 0; k < ARRAYSIZE(out_files); k++) if (!out_files[k]) { out_files[k] = f; break; }
+    *out = f;
+    return S_OK;
+}
+
+static void close_out_file(IMFMediaSink *sink)
+{
+    UINT k;
+    for (k = 0; k < ARRAYSIZE(out_files); k++)
+        if (out_files[k] && out_files[k]->sink == sink && out_files[k]->inner)
+        {
+            IStream_Commit(out_files[k]->inner, STGC_DEFAULT);
+            IStream_Release(out_files[k]->inner);
+            out_files[k]->inner = NULL;
+            LOG("closed output file\n");
+        }
+}
+
 /* Windows' media session finalizes archive sinks when the presentation ends, before
  * MESessionEnded; Wine's only on Close. PCMark opens the output file right after
- * MESessionEnded, so the sink is finalized here, once every stream reached the end. */
-struct finalize_wait
+ * MESessionEnded, so once every stream reached the end of segment the sink is finalized
+ * here, and the end-of-segment markers (which let the session end) are sent after that.
+ * Finalizing runs on the sink's own work queue, so it must not be waited for here. */
+struct pending_marker { IMFStreamSink *stream; PROPVARIANT context; };
+static struct
 {
-    IMFAsyncCallback IMFAsyncCallback_iface;
-    HANDLE done;
-};
+    IMFMediaSink *sink;
+    LONG ended;
+    BOOL finalized;
+    struct pending_marker markers[4];
+    UINT marker_count;
+} finals[8];
 
-static HRESULT STDMETHODCALLTYPE wait_QueryInterface(IMFAsyncCallback *iface, REFIID riid, void **obj)
+static HRESULT (STDMETHODCALLTYPE *wine_begin_finalize)(IMFFinalizableMediaSink *, IMFAsyncCallback *, IUnknown *);
+static HRESULT (STDMETHODCALLTYPE *wine_end_finalize)(IMFFinalizableMediaSink *, IMFAsyncResult *);
+
+static HRESULT STDMETHODCALLTYPE fin_QueryInterface(IMFAsyncCallback *iface, REFIID riid, void **obj)
 {
     if (IsEqualIID(riid, &IID_IMFAsyncCallback) || IsEqualIID(riid, &IID_IUnknown))
     {
@@ -401,49 +547,47 @@ static HRESULT STDMETHODCALLTYPE wait_QueryInterface(IMFAsyncCallback *iface, RE
     *obj = NULL;
     return E_NOINTERFACE;
 }
-static ULONG STDMETHODCALLTYPE wait_AddRef(IMFAsyncCallback *iface) { return 2; }
-static ULONG STDMETHODCALLTYPE wait_Release(IMFAsyncCallback *iface) { return 1; }
-static HRESULT STDMETHODCALLTYPE wait_GetParameters(IMFAsyncCallback *iface, DWORD *flags, DWORD *queue)
+static ULONG STDMETHODCALLTYPE fin_AddRef(IMFAsyncCallback *iface) { return 2; }
+static ULONG STDMETHODCALLTYPE fin_Release(IMFAsyncCallback *iface) { return 1; }
+static HRESULT STDMETHODCALLTYPE fin_GetParameters(IMFAsyncCallback *iface, DWORD *flags, DWORD *queue)
 {
     return E_NOTIMPL;
 }
-static HRESULT (STDMETHODCALLTYPE *wine_end_finalize)(IMFFinalizableMediaSink *, IMFAsyncResult *);
-static HRESULT finalize_hr;
-static HRESULT STDMETHODCALLTYPE wait_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
-{
-    struct finalize_wait *wait = CONTAINING_RECORD(iface, struct finalize_wait, IMFAsyncCallback_iface);
-    IMFFinalizableMediaSink *sink;
 
-    if (SUCCEEDED(IMFAsyncResult_GetState(result, (IUnknown **)&sink)))
-    {
-        finalize_hr = wine_end_finalize(sink, result);
-        IMFFinalizableMediaSink_Release(sink);
-    }
-    SetEvent(wait->done);
+static HRESULT STDMETHODCALLTYPE fin_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
+{
+    IMFFinalizableMediaSink *sink;
+    HRESULT hr = E_FAIL;
+    UINT i, j;
+
+    if (FAILED(IMFAsyncResult_GetState(result, (IUnknown **)&sink))) return S_OK;
+    hr = wine_end_finalize(sink, result);
+    LOG("finalized MPEG-4 sink at end of presentation: %08lx\n", hr);
+    close_out_file((IMFMediaSink *)sink);
+    for (i = 0; i < ARRAYSIZE(finals); i++)
+        if (finals[i].sink == (IMFMediaSink *)sink)
+        {
+            finals[i].finalized = TRUE;
+            for (j = 0; j < finals[i].marker_count; j++)
+            {
+                struct pending_marker *m = &finals[i].markers[j];
+                IMFStreamSink_QueueEvent(m->stream, MEStreamSinkMarker, &GUID_NULL, S_OK, &m->context);
+                PropVariantClear(&m->context);
+                IMFStreamSink_Release(m->stream);
+            }
+            finals[i].marker_count = 0;
+        }
+    IMFFinalizableMediaSink_Release(sink);
     return S_OK;
 }
-static IMFAsyncCallbackVtbl wait_vtbl =
-    { wait_QueryInterface, wait_AddRef, wait_Release, wait_GetParameters, wait_Invoke };
 
-static HRESULT (STDMETHODCALLTYPE *wine_begin_finalize)(IMFFinalizableMediaSink *, IMFAsyncCallback *, IUnknown *);
-
-static void finalize_now(IMFMediaSink *media_sink)
-{
-    struct finalize_wait wait = { { &wait_vtbl }, CreateEventW(NULL, TRUE, FALSE, NULL) };
-    IMFFinalizableMediaSink *sink;
-
-    if (FAILED(IMFMediaSink_QueryInterface(media_sink, &IID_IMFFinalizableMediaSink, (void **)&sink))) return;
-    finalize_hr = E_FAIL;
-    if (SUCCEEDED(wine_begin_finalize(sink, &wait.IMFAsyncCallback_iface, (IUnknown *)sink)))
-        WaitForSingleObject(wait.done, 60000);
-    LOG("finalized MPEG-4 sink at end of presentation: %08lx\n", finalize_hr);
-    CloseHandle(wait.done);
-    IMFFinalizableMediaSink_Release(sink);
-}
+static IMFAsyncCallbackVtbl fin_vtbl = { fin_QueryInterface, fin_AddRef, fin_Release, fin_GetParameters, fin_Invoke };
+static IMFAsyncCallback fin_callback = { &fin_vtbl };
 
 static HRESULT STDMETHODCALLTYPE stream_place_marker(IMFStreamSink *iface, MFSTREAMSINK_MARKER_TYPE type,
         const PROPVARIANT *value, const PROPVARIANT *context)
 {
+    IMFFinalizableMediaSink *fin;
     IMFMediaSink *sink;
     DWORD streams = 0;
     UINT i;
@@ -452,15 +596,25 @@ static HRESULT STDMETHODCALLTYPE stream_place_marker(IMFStreamSink *iface, MFSTR
     {
         IMFMediaSink_GetStreamSinkCount(sink, &streams);
         for (i = 0; i < ARRAYSIZE(finals); i++)
-            if (finals[i].sink == sink)
+        {
+            struct pending_marker *m;
+
+            if (finals[i].sink != sink || finals[i].finalized || finals[i].marker_count >= ARRAYSIZE(finals[i].markers))
+                continue;
+            m = &finals[i].markers[finals[i].marker_count++];
+            IMFStreamSink_AddRef((m->stream = iface));
+            PropVariantInit(&m->context);
+            if (context) PropVariantCopy(&m->context, context);
+            if (InterlockedIncrement(&finals[i].ended) == (LONG)streams
+                    && SUCCEEDED(IMFMediaSink_QueryInterface(sink, &IID_IMFFinalizableMediaSink, (void **)&fin)))
             {
-                if (InterlockedIncrement(&finals[i].ended) == (LONG)streams && !finals[i].finalized)
-                {
-                    finalize_now(sink);
-                    finals[i].finalized = TRUE;
-                }
-                break;
+                /* the state reference is released in fin_Invoke */
+                if (FAILED(wine_begin_finalize(fin, &fin_callback, (IUnknown *)fin)))
+                    IMFFinalizableMediaSink_Release(fin);
             }
+            IMFMediaSink_Release(sink);
+            return S_OK;
+        }
         IMFMediaSink_Release(sink);
     }
     return IMFStreamSink_QueueEvent(iface, MEStreamSinkMarker, &GUID_NULL, S_OK, context);
@@ -532,9 +686,29 @@ static HRESULT STDMETHODCALLTYPE clock_start(IMFClockStateSink *iface, MFTIME ti
     return hr;
 }
 
+static LONGLONG sink_next_time, sink_last_time = -1, sink_last_duration = 333333;
+
 static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMFSample *sample)
 {
-    HRESULT hr = wine_process_sample(iface, sample);
+    LONGLONG time, duration;
+    HRESULT hr;
+
+    /* the H.264 encoder emits some frames without a time stamp; the muxer refuses them */
+    if (sample)
+    {
+        if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)) && duration > 0) sink_last_duration = duration;
+        else IMFSample_SetSampleDuration(sample, (duration = sink_last_duration));
+        /* ... and around the decoder's format change, frames with repeated times, which the
+         * H.264 parser leaves without one: keep the times strictly increasing */
+        if (FAILED(IMFSample_GetSampleTime(sample, &time)) || time <= sink_last_time)
+        {
+            if ((time = sink_next_time) <= sink_last_time) time = sink_last_time + duration;
+            IMFSample_SetSampleTime(sample, time);
+        }
+        sink_last_time = time;
+        sink_next_time = time + duration;
+    }
+    hr = wine_process_sample(iface, sample);
 
     if (SUCCEEDED(hr)) IMFStreamSink_QueueEvent(iface, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
     return hr;
@@ -568,6 +742,7 @@ static void hook_mpeg4_sink(IMFMediaSink *sink, IMFStreamSink *stream_sink)
                 finals[i].sink = sink;
                 finals[i].ended = 0;
                 finals[i].finalized = FALSE;
+                finals[i].marker_count = 0;
                 break;
             }
     if (SUCCEEDED(IMFMediaSink_QueryInterface(sink, &IID_IMFFinalizableMediaSink, (void **)&fin)))
@@ -649,6 +824,7 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
     IMFMediaType *types[2] = { NULL, NULL };
     IMFTransform *encoders[2] = { NULL, NULL };
     IMFByteStream *stream = NULL;
+    struct out_file *file = NULL;
     IMFMediaSink *sink = NULL;
     IMFTopology *topology = NULL;
     UINT32 mode = MF_TRANSCODE_TOPOLOGYMODE_SOFTWARE_ONLY;
@@ -721,18 +897,11 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
             hr = S_OK;
         }
     }
-    /* Wine's file byte stream can't be closed (IMFByteStream::Close is a stub) and denies
-     * readers; write through a stream that shares the file, as the app opens it right after */
-    {
-        IStream *file;
-        if (FAILED(hr = SHCreateStreamOnFileEx(url, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_NONE,
-                FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &file)))
-            goto done;
-        hr = MFCreateMFByteStreamOnStream(file, &stream);
-        IStream_Release(file);
-        if (FAILED(hr)) goto done;
-    }
+    if (FAILED(hr = open_out_file(url, &file))) goto done;
+    hr = MFCreateMFByteStreamOnStream(&file->IStream_iface, &stream);
+    if (FAILED(hr)) goto done;
     if (FAILED(hr = wine_MFCreateMPEG4MediaSink(stream, types[0], types[1], &sink))) goto done;
+    file->sink = sink;
     if (FAILED(hr = wine_MFCreateTopology(&topology))) goto done;
     for (i = 0; i < 2; i++)
     {
@@ -759,6 +928,7 @@ done:
     if (topology) IMFTopology_Release(topology);
     if (sink) IMFMediaSink_Release(sink);
     if (stream) IMFByteStream_Release(stream);
+    if (file) IStream_Release(&file->IStream_iface);
     if (pd) IMFPresentationDescriptor_Release(pd);
     return hr;
 }

@@ -829,6 +829,36 @@ pcmark_rpcss_fix() { # prefix
   reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' rpcss.exe native,builtin
 }
 
+# PCMark 10 Video Editing: OpenCL for its ffmpeg (compat/opencl, compat/wine-opencl). Proton
+# disables Wine's OpenCL (opencl=n,d) and builds it without an OpenCL library; the prefix gets
+# a native OpenCL.dll forwarding to the helper's Wine OpenCL build, installed next to Proton's
+# DLLs (the launch wrapper restores it after Proton updates).
+pcmark_opencl_fix() { # prefix
+  local pfx=$1 lib s32
+  lib="$(proton_dir)/files/lib/wine"
+  s32="$pfx/drive_c/windows/system32"
+  [[ -d $lib/x86_64-unix && -d $s32 ]] || return 1
+  install -m644 "$HERE/compat/opencl/opencl.dll" "$STEAM_ROOT/3dmark-helper-opencl.dll"
+  install -m644 "$HERE/compat/wine-opencl/opencl_wine.dll" "$STEAM_ROOT/3dmark-helper-opencl_wine.dll"
+  install -m644 "$HERE/compat/wine-opencl/opencl.so" "$STEAM_ROOT/3dmark-helper-opencl.so"
+  opencl_install_proton "$lib" || return 1
+  rm -f "$s32/opencl.dll" "$s32/opencl_wine.dll"
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl.dll" "$s32/opencl.dll"
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl_wine.dll" "$s32/opencl_wine.dll"
+}
+
+# the helper's Wine OpenCL into a Proton's lib/wine, with the host's OpenCL vendor files
+opencl_install_proton() { # proton lib/wine dir
+  local lib=$1 icd
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl_wine.dll" "$lib/x86_64-windows/opencl_wine.dll" || return 1
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl.so" "$lib/x86_64-unix/opencl.so" || return 1
+  mkdir -p "$lib/x86_64-unix/opencl-vendors"
+  for icd in /etc/OpenCL/vendors/*.icd; do
+    [[ -f $icd ]] && install -m644 "$icd" "$lib/x86_64-unix/opencl-vendors/"
+  done
+  return 0
+}
+
 pcmark_video_fix() {
   local id=$1 pfx s32 wine_dir n extra ok_all=1
   pfx=$(app_prefix "$id") || return 0
@@ -840,6 +870,10 @@ pcmark_video_fix() {
   # Productivity: inside Steam's runtime container LibreOffice's Skia/Vulkan renderer stalls
   # (cold start > 30 s, each edit ~70 s); its classic renderer is fast. Only LibreOffice reads it.
   set_env_line SAL_DISABLESKIA 1
+  # Video Editing: ffmpeg needs OpenCL.dll; Media Foundation transcoding (compat/mf) needs
+  # the GStreamer MP4 source: Proton's default one can't decode its H.264 (no bitstream filter)
+  pcmark_opencl_fix "$pfx" || warn "PCMark 10: OpenCL for Video Editing not installed"
+  reg_set "$pfx/user.reg" 'Software\Wine\MediaFoundation' DisableGstByteStreamHandler dword:00000000
   s32="$pfx/drive_c/windows/system32"
   wine_dir="$(proton_dir)/files/lib/wine/x86_64-windows"
   for n in "${MF_WRAPPERS[@]}"; do

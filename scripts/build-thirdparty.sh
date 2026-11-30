@@ -5,11 +5,14 @@
 #                                 Win32_PhysicalMemory lists the real SMBIOS memory devices
 #   compat/wine/rpcss.exe         64-bit Wine rpcss with compat/wine/rpcss-dead-servers.patch:
 #                                 COM forgets the registrations of killed servers (PCMark 10)
+#   compat/wine-opencl/opencl_wine.dll, opencl.so
+#                                 64-bit Wine OpenCL linked against libOpenCL.so.1 (PCMark 10)
 #   compat/wine-nvml/nvml.dll     32-bit wine-nvml (PE side, Wine builtin)
 #   compat/wine-nvml/nvml.so      32-bit wine-nvml (unix side, calls libnvidia-ml.so.1)
 #
 # usage: scripts/build-thirdparty.sh [WORKDIR]   (default: ~/src; ~1 GB, ~10 min)
-# Needs: git, autoconf, flex, bison, gcc-multilib, gcc/g++-mingw-w64-i686 and -x86-64, curl.
+# Needs: git, autoconf, flex, bison, gcc-multilib, gcc/g++-mingw-w64-i686 and -x86-64, curl,
+#        ocl-icd-opencl-dev (OpenCL headers and libOpenCL).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work=${1:-$HOME/src}
@@ -42,7 +45,15 @@ if [[ ! -f $obj/Makefile ]]; then
     --without-gnutls --without-fontconfig --without-xinerama >configure.log)
 fi
 make -C "$obj" -j"$(nproc)" dlls/wbemprox/i386-windows/wbemprox.dll \
-  programs/rpcss/x86_64-windows/rpcss.exe tools/wrc/wrc >/dev/null
+  programs/rpcss/x86_64-windows/rpcss.exe dlls/opencl/x86_64-windows/opencl.dll \
+  dlls/opencl/unix_thunks.o dlls/opencl/unix_wrappers.o dlls/ntdll/ntdll.so tools/wrc/wrc >/dev/null
+# OpenCL: configure finds no OpenCL library here, so link the unix side by hand
+gcc -m64 -O2 -fPIC -c "$here/compat/wine-opencl/vendors.c" -o "$obj/opencl-vendors.o"
+gcc -m64 -o "$here/compat/wine-opencl/opencl.so" -shared -Wl,-Bsymbolic -Wl,-soname,opencl.so -Wl,-z,defs \
+  "$obj/dlls/opencl/unix_thunks.o" "$obj/dlls/opencl/unix_wrappers.o" "$obj/opencl-vendors.o" \
+  "$obj/dlls/ntdll/ntdll.so" -lOpenCL
+strip "$here/compat/wine-opencl/opencl.so"
+cp "$obj/dlls/opencl/x86_64-windows/opencl.dll" "$here/compat/wine-opencl/opencl_wine.dll"
 # loaded as native modules from the prefix (no unix part): drop Wine's builtin marker
 unmark() { # in, out
   python3 -I - "$1" "$2" <<'PY'
@@ -74,4 +85,4 @@ L="$obj/dlls"
   "$L/winecrt0/i386-windows/libwinecrt0.a" "$L/ntdll/i386-windows/libntdll.a" \
   "$L/kernel32/i386-windows/libkernel32.a" "$L/ucrtbase/i386-windows/libucrtbase.a"
 strip "$here/compat/wine-nvml/nvml.so"
-sha256sum "$here/compat/wine/wbemprox.dll" "$here/compat/wine/rpcss.exe" "$here/compat/wine-nvml/nvml.dll" "$here/compat/wine-nvml/nvml.so"
+sha256sum "$here/compat/wine/wbemprox.dll" "$here/compat/wine/rpcss.exe" "$here/compat/wine-opencl/"*.{dll,so} "$here/compat/wine-nvml/nvml.dll" "$here/compat/wine-nvml/nvml.so"
