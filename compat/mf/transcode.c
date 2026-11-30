@@ -29,9 +29,63 @@ HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream *stream, IMFByteStream **byt
 HRESULT WINAPI wine_MFTranscodeGetAudioOutputAvailableTypes(REFGUID subtype, DWORD flags,
         IMFAttributes *config, IMFCollection **types);
 
-/* Wine has no AAC encoder. Until it has one, AAC output types are still listed (so the
- * app configures its transcode) and MFCreateTranscodeTopology leaves the audio stream out:
- * the output file has video only. Logged, as it makes the workload slightly lighter. */
+/* Wine has no AAC encoder. The helper's aacenc.dll (next to this DLL; FFmpeg's AAC encoder
+ * behind the Windows encoder's MFT interface) is registered in-process, so MFTEnumEx finds
+ * it. Without it, AAC output types are still listed (so the app configures its transcode)
+ * and MFCreateTranscodeTopology leaves the audio stream out: video only, logged. */
+static const CLSID CLSID_HelperAACEncoder =
+    { 0x6f3c5e8a, 0x2b1d, 0x4c7e, { 0x9a, 0x41, 0x3d, 0x6b, 0x8e, 0x0f, 0x2a, 0x57 } };
+
+static BOOL aac_encoder_registered(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    static BOOL registered;
+    BOOL pending;
+
+    if (InitOnceBeginInitialize(&once, 0, &pending, NULL) && !pending) return registered;
+    {
+        MFT_REGISTER_TYPE_INFO in = { MFMediaType_Audio, MFAudioFormat_PCM }, out = { MFMediaType_Audio, MFAudioFormat_AAC };
+        HRESULT (WINAPI *get_class)(REFCLSID, REFIID, void **);
+        IMFActivate **activates = NULL;
+        IClassFactory *factory;
+        WCHAR path[MAX_PATH], *slash;
+        UINT32 count = 0, i;
+        HMODULE module = NULL;
+        HRESULT hr;
+
+        if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_AUDIO_ENCODER, MFT_ENUM_FLAG_ALL, NULL, &out, &activates, &count)))
+        {
+            for (i = 0; i < count; i++) IMFActivate_Release(activates[i]);
+            CoTaskMemFree(activates);
+        }
+        if (count) registered = TRUE;  /* a real one exists: use it */
+        else
+        {
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    (LPCWSTR)aac_encoder_registered, &module);
+            if (GetModuleFileNameW(module, path, MAX_PATH) && (slash = wcsrchr(path, '\\'))
+                    && slash - path < MAX_PATH - 12)
+            {
+                lstrcpyW(slash + 1, L"aacenc.dll");
+                module = LoadLibraryW(path);
+            }
+            else module = NULL;
+            get_class = module ? (void *)GetProcAddress(module, "DllGetClassObject") : NULL;
+            hr = get_class ? get_class(&CLSID_HelperAACEncoder, &IID_IClassFactory, (void **)&factory) : E_FAIL;
+            if (SUCCEEDED(hr))
+            {
+                hr = MFTRegisterLocal(factory, &MFT_CATEGORY_AUDIO_ENCODER, L"AAC encoder (FFmpeg, 3dmark-helper)",
+                        MFT_ENUM_FLAG_SYNCMFT, 1, &in, 1, &out);
+                IClassFactory_Release(factory);
+            }
+            registered = SUCCEEDED(hr);
+            LOG("AAC encoder aacenc.dll: %08lx\n", hr);
+        }
+    }
+    InitOnceComplete(&once, 0, NULL);
+    return registered;
+}
+
 HRESULT WINAPI MFTranscodeGetAudioOutputAvailableTypes(REFGUID subtype, DWORD flags,
         IMFAttributes *config, IMFCollection **types)
 {
@@ -41,6 +95,8 @@ HRESULT WINAPI MFTranscodeGetAudioOutputAvailableTypes(REFGUID subtype, DWORD fl
     HRESULT hr;
     UINT i;
 
+    /* the local registration counts only with MFT_ENUM_FLAG_LOCALMFT (flags 0 = defaults include it) */
+    if (IsEqualGUID(subtype, &MFAudioFormat_AAC) && aac_encoder_registered() && flags) flags |= MFT_ENUM_FLAG_LOCALMFT;
     hr = wine_MFTranscodeGetAudioOutputAvailableTypes(subtype, flags, config, types);
     if (hr != MF_E_TRANSCODE_NO_MATCHING_ENCODER || !IsEqualGUID(subtype, &MFAudioFormat_AAC)) return hr;
     LOG("no AAC encoder: listing AAC types, audio will be left out of transcodes\n");
@@ -314,8 +370,9 @@ static HRESULT create_encoder(IMFMediaType *type, BOOL video, BOOL hardware, IMF
 
     IMFMediaType_GetMajorType(type, &info.guidMajorType);
     if (FAILED(hr = IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &info.guidSubtype))) return hr;
+    if (!video) aac_encoder_registered();
     hr = MFTEnumEx(video ? MFT_CATEGORY_VIDEO_ENCODER : MFT_CATEGORY_AUDIO_ENCODER,
-            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER
+            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER
             | (hardware ? MFT_ENUM_FLAG_HARDWARE : 0), NULL, &info, &activates, &count);
     if (FAILED(hr)) return hr;
     hr = MF_E_TOPO_CODEC_NOT_FOUND;
@@ -881,7 +938,7 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
         {
             LOG("no %s encoder: %08lx\n", i ? "audio" : "video", hr);
             if (!i || !sds[0]) goto done;
-            /* no audio encoder (Wine has no AAC encoder): video only */
+            /* no audio encoder (no aacenc.dll): video only */
             for (count = 0; ; count++)
             {
                 IMFStreamDescriptor *sd;
@@ -895,6 +952,28 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
             IMFMediaType_Release(types[1]);
             types[1] = NULL;
             hr = S_OK;
+        }
+        else if (i == 1)
+        {
+            /* the sink needs the encoder's codec data (MF_MT_USER_DATA: the HEAACWAVEINFO tail,
+             * then the AudioSpecificConfig). Proton's winegstreamer strips that 12-byte tail
+             * twice (mf_media_type_to_wg_format_audio_mpeg4, then wg_format_to_caps_audio_mpeg4)
+             * and the muxer gets no codec_data ("Need codec_data for raw AAC"): repeat the tail
+             * in the sink's type so the AudioSpecificConfig survives. */
+            IMFMediaType *actual;
+            BYTE data[64];
+            UINT32 size;
+            if (SUCCEEDED(IMFTransform_GetOutputCurrentType(encoders[1], 0, &actual)))
+            {
+                if (SUCCEEDED(IMFMediaType_GetBlob(actual, &MF_MT_USER_DATA, data + 12, sizeof(data) - 12, &size))
+                        && size > 12)
+                {
+                    memcpy(data, data + 12, 12);
+                    IMFMediaType_SetBlob(actual, &MF_MT_USER_DATA, data, size + 12);
+                }
+                IMFMediaType_Release(types[1]);
+                types[1] = actual;
+            }
         }
     }
     if (FAILED(hr = open_out_file(url, &file))) goto done;

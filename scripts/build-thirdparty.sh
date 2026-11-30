@@ -9,10 +9,12 @@
 #                                 64-bit Wine OpenCL linked against libOpenCL.so.1 (PCMark 10)
 #   compat/wine-nvml/nvml.dll     32-bit wine-nvml (PE side, Wine builtin)
 #   compat/wine-nvml/nvml.so      32-bit wine-nvml (unix side, calls libnvidia-ml.so.1)
+#   WORKDIR/ffmpeg-aac-mingw      static x86_64 FFmpeg with only its native AAC encoder
+#                                 (LGPL-2.1-or-later); compat/build.sh links compat/aacenc with it
 #
 # usage: scripts/build-thirdparty.sh [WORKDIR]   (default: ~/src; ~1 GB, ~10 min)
 # Needs: git, autoconf, flex, bison, gcc-multilib, gcc/g++-mingw-w64-i686 and -x86-64, curl,
-#        ocl-icd-opencl-dev (OpenCL headers and libOpenCL).
+#        ocl-icd-opencl-dev (OpenCL headers and libOpenCL), nasm.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work=${1:-$HOME/src}
@@ -20,7 +22,26 @@ WINE_REPO=https://github.com/ValveSoftware/wine.git
 WINE_COMMIT=4c5e47d409a8012da3c678f09650acef4a7a27a1 # experimental_11.0, Proton Experimental Nov 2026
 NVML_REPO=https://github.com/Saancreed/wine-nvml.git
 NVML_TAG=v0.6
+FFMPEG_VERSION=7.1.2
+FFMPEG_SHA256=089bc60fb59d6aecc5d994ff530fd0dcb3ee39aa55867849a2bbc4e555f9c304
 mkdir -p "$work"
+
+# --- FFmpeg's AAC encoder, static, for compat/aacenc (LGPL build: no --enable-gpl/nonfree) ---
+ff="$work/ffmpeg-$FFMPEG_VERSION"
+if [[ ! -f $work/ffmpeg-aac-mingw/lib/libavcodec.a ]]; then
+  curl -sSfL -o "$ff.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+  echo "$FFMPEG_SHA256  $ff.tar.xz" | sha256sum -c --quiet
+  tar -C "$work" -xf "$ff.tar.xz"
+  mkdir -p "$ff-build"
+  (cd "$ff-build" && "$ff/configure" --prefix="$work/ffmpeg-aac-mingw" --target-os=mingw32 --arch=x86_64 \
+    --cross-prefix=x86_64-w64-mingw32- --enable-static --disable-shared --disable-everything \
+    --enable-encoder=aac --disable-programs --disable-doc --disable-avdevice --disable-avformat \
+    --disable-swscale --disable-postproc --disable-avfilter --disable-swresample --disable-network \
+    --disable-autodetect --disable-debug --enable-w32threads >/dev/null &&
+    make -j"$(nproc)" >/dev/null && make install >/dev/null)
+fi
+FFMPEG_AAC="$work/ffmpeg-aac-mingw" bash "$here/compat/build.sh" >/dev/null
+sha256sum "$here/compat/aacenc/aacenc.dll"
 
 # --- Wine: wbemprox ---
 src="$work/wine-valve" obj="$work/wine-build"

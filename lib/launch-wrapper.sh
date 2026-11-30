@@ -113,6 +113,11 @@ for n in mfplat mf userenv cryptbase version; do
     rm -f "$s32/$n.dll" && install -m644 "$(dirname "$0")/3dmark-helper-$n.dll" "$s32/$n.dll"
   fi
 done
+# ... and the AAC encoder MFT mf.dll loads from its folder (compat/aacenc)
+aac=$(dirname "$0")/3dmark-helper-aacenc.dll
+if [[ -n $s32 && -f $s32/mf_wine.dll && -f $aac ]] && ! cmp -s "$aac" "$s32/aacenc.dll"; then
+  rm -f "$s32/aacenc.dll" && install -m644 "$aac" "$s32/aacenc.dll"
+fi
 
 # PCMark 10's prefix-local Wine Mono mirrors Proton's; drop it if Proton replaced that Wine
 # Mono (Wine then uses Proton's own; `3dmark-helper.sh prefix pcmark10` rebuilds it)

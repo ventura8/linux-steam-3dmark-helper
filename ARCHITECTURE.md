@@ -143,7 +143,8 @@ flowchart LR
 | encoder loses its input type; rejects 1920×1088 frames; muxer gets frames without PTS | Wine's H.264 encoder clears the input type on every `SetOutputType`; decoder output is padded to 16 lines after a format change and repeats a time stamp | re-setting an unchanged output type is a no-op; padded frames are accepted as the encoder's frame size; sample times are kept strictly increasing |
 | H.264 from the MP4 source decodes only ~17 frames | Proton's FFmpeg-based demuxer lacks the H.264 bitstream filter | PCMark prefix uses Wine's GStreamer MP4 source (`HKCU\Software\Wine\MediaFoundation\DisableGstByteStreamHandler` = 0) |
 | ffmpeg: STATUS_DLL_NOT_FOUND for `OpenCL.dll` | Proton builds Wine's OpenCL without an OpenCL library and disables it (`opencl=n,d`) | native `OpenCL.dll` forwarder (`compat/opencl`) to the helper's Wine OpenCL built against `libOpenCL.so.1` (`compat/wine-opencl`), with the host's vendor files; NVIDIA's OpenCL runs in Steam's container |
-| no AAC encoder in Wine | — | AAC output types are still listed and the audio stream is left out: Video Editing's output has no audio track (logged) |
+| no AAC encoder in Wine: Video Editing's output would have no audio track | — | `compat/aacenc`: AAC encoder MFT (PCM 16-bit in, raw AAC-LC out, Windows encoder's types and `MF_MT_USER_DATA`) on FFmpeg's native encoder, linked statically; `compat/mf` registers it in-process (`MFTRegisterLocal`) when `MFTEnumEx` finds none. Without the DLL, AAC types are still listed and audio is left out (logged) |
+| MPEG-4 sink: "Need codec_data for raw AAC" | winegstreamer strips the 12-byte `HEAACWAVEINFO` tail of `MF_MT_USER_DATA` twice | the sink's AAC type repeats that tail |
 | benchmark stuck on "Collecting System Info" | SystemInfo scan under Proton | launch wrapper writes scan-off settings (PCMark's file is empty) |
 
 The wrappers are tiny MinGW DLLs (`compat/build.sh`; built and committed, rebuilt by CI). Each

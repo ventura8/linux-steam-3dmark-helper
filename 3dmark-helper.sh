@@ -763,6 +763,8 @@ cmd_prefix() {
 #  cryptbase.dll (App Start-up): loaded with Firefox's mozglue.dll; on load it makes
 #    GetProcessMitigationPolicy report "no mitigations" instead of leaving Firefox's struct
 #    uninitialised (Wine stub), which made Firefox turn off native message processing.
+#  aacenc.dll (Video Editing): AAC encoder MFT (FFmpeg's encoder) that mf.dll registers
+#    in-process, so transcodes keep their audio track (Wine has no AAC encoder).
 #  version.dll (Web Browsing): loaded by chrome.exe; adds --use-angle=vulkan to PCMark's
 #    Chromium (its default ANGLE-on-D3D11 path often never draws a frame under DXVK).
 # Wine's H.264 encoder (mfh264enc) also needs a GStreamer H.264 encoder; Proton ships none.
@@ -897,6 +899,10 @@ pcmark_video_fix() {
       install -m644 "$wine_dir/$n.dll" "$s32/${n}_wine.dll"
       reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' "$n" native,builtin
     done
+    # Video Editing: AAC encoder MFT (compat/aacenc), loaded by mf.dll from its own folder
+    install -m644 "$HERE/compat/aacenc/aacenc.dll" "$STEAM_ROOT/3dmark-helper-aacenc.dll"
+    rm -f "$s32/aacenc.dll"
+    install -m644 "$STEAM_ROOT/3dmark-helper-aacenc.dll" "$s32/aacenc.dll"
   else
     warn "PCMark 10 Video Conferencing wrappers not installed (update linux-steam-3dmark-helper)"
   fi
