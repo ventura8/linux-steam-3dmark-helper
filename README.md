@@ -97,7 +97,7 @@ NUC — Xubuntu 26.10 (XFCE, X11), Intel Core Ultra 7 255H / **Intel Arc 140T**,
 | 3DMark Port Royal | DXR | ✅ 787 | |
 | 3DMark Steel Nomad | DX12 | ❌ crash at start (vkd3d-proton 3.0) | ✅ **541** |
 | 3DMark 11 Performance | DX11 | | ✅ **P7820** (SystemInfo detects CPU/GPU) |
-| PCMark 10 | mixed | | ⏳ Essentials, Productivity and Photo Editing pass; Video Editing in progress (see below) |
+| PCMark 10 | mixed | | ✅ full run completes (laptop: **4045**) |
 
 Laptop — Ubuntu 26.10 (GNOME, Wayland), Intel Core i9-11900H / **RTX 3080 Laptop GPU** (NVIDIA 615, PRIME offload), Snap Steam, Proton Experimental:
 
@@ -115,19 +115,25 @@ Speed Way, widely reported as broken under Proton, runs on NVIDIA with the curre
 
 Why Experimental is the default: in the current build (`experimental-11.0-20261123b`) the May 2026 "You need a DirectX 12 compatible GPU" regression ([Proton#4034](https://github.com/ValveSoftware/Proton/issues/4034)) is gone, Time Spy scores ~10 % higher and Steel Nomad runs. `PROTON_TOOL=proton_10` switches back.
 
-**PCMark 10** (work in progress): `install` (or `prefix pcmark10`) applies a set of PCMark-only fixes. They cover Media Foundation (H.264 encoding, tee nodes, statistics), Chromium's sandbox, and Wine Mono's `CloseMainWindow`; see [ARCHITECTURE.md](ARCHITECTURE.md#pcmark-10-under-proton). Status on the laptop (Proton Experimental), 2026-11-30:
+**PCMark 10**: `install` (or `prefix pcmark10`) applies PCMark-only fixes, see [ARCHITECTURE.md](ARCHITECTURE.md#pcmark-10-under-proton). Among them:
+
+- Media Foundation fixes, an H.264 encoder and Chromium sandbox policies;
+- Wine Mono fixes;
+- a patched COM service so LibreOffice can be restarted;
+- LibreOffice without Skia;
+- the Media Foundation transcode API with an MP4 writer and an AAC encoder;
+- OpenCL for PCMark's ffmpeg, which runs on NVIDIA's driver inside Steam's container.
+
+Status on the laptop (RTX 3080 Laptop, Proton Experimental), 2026-11-30:
 
 | Workload group | Status |
 |---|---|
-| Video Conferencing | ✅ passes (was: no H.264 encoder) |
-| Web Browsing | ✅ passes, all four batches (was: Chromium crash, exit code -2) |
-| App Start-up | ✅ passes (~12 min) |
-| Writing, Spreadsheets | ✅ pass (was: LibreOffice's Skia renderer stalls inside Steam's container) |
-| Photo Editing | ✅ passes |
-| Video Editing | ❌ needs Media Foundation transcoding that Wine lacks; in progress |
-| Rendering and Visualization | not reached yet |
+| Essentials (Video Conferencing, Web Browsing, App Start-up) | ✅ 6335 |
+| Productivity (Writing, Spreadsheets) | ✅ 6504 |
+| Digital Content Creation (Photo, Video, Rendering) | ✅ 4359 |
+| **PCMark 10 score** | ✅ **4045** (not validated online) |
 
-So a full PCMark 10 run does not produce a score yet.
+Without a usable OpenCL driver in Steam's container (for example Intel without `intel-opencl-icd`), PCMark's ffmpeg uses its CPU paths.
 
 Report yours: `./3dmark-helper.sh logs` and open an issue.
 
