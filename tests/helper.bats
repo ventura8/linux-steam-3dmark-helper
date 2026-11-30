@@ -234,3 +234,20 @@ PY
   STEAM_COMPAT_DATA_PATH="$TMP/compat" bash "$s/launch.sh" "$pr/proton" 2>/dev/null || true
   [ -L "$s32/rpcss.exe" ] && [ "$(cat "$s32/rpcss.exe")" = proton-b ]
 }
+
+@test "launch wrapper restores the helper's OpenCL after a Proton update" {
+  s="$TMP/steam" pr="$TMP/proton" s32="$TMP/compat/pfx/drive_c/windows/system32"
+  mkdir -p "$s" "$pr/files/lib/wine/x86_64-unix" "$pr/files/lib/wine/x86_64-windows" "$s32"
+  cp "$ROOT/lib/launch-wrapper.sh" "$s/launch.sh"
+  printf 'wrapper' >"$s/3dmark-helper-opencl.dll"
+  printf 'pe' >"$s/3dmark-helper-opencl_wine.dll"
+  printf 'unix' >"$s/3dmark-helper-opencl.so"
+  printf 'pe' >"$s32/opencl_wine.dll"
+  printf 'proton-stub' >"$pr/files/lib/wine/x86_64-unix/opencl.so" # as after a Proton update
+  ln -s "$pr/files/lib/wine/x86_64-windows/opencl.dll" "$s32/opencl.dll"
+  STEAM_COMPAT_DATA_PATH="$TMP/compat" bash "$s/launch.sh" "$pr/proton" 2>/dev/null || true
+  [ "$(cat "$pr/files/lib/wine/x86_64-unix/opencl.so")" = unix ]
+  [ "$(cat "$pr/files/lib/wine/x86_64-windows/opencl_wine.dll")" = pe ]
+  [ ! -L "$s32/opencl.dll" ] && [ "$(cat "$s32/opencl.dll")" = wrapper ]
+  [ -d "$pr/files/lib/wine/x86_64-unix/opencl-vendors" ]
+}

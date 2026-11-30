@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.5.1
+VERSION=0.6.0
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -763,6 +763,8 @@ cmd_prefix() {
 #  cryptbase.dll (App Start-up): loaded with Firefox's mozglue.dll; on load it makes
 #    GetProcessMitigationPolicy report "no mitigations" instead of leaving Firefox's struct
 #    uninitialised (Wine stub), which made Firefox turn off native message processing.
+#  aacenc.dll (Video Editing): AAC encoder MFT (FFmpeg's encoder) that mf.dll registers
+#    in-process, so transcodes keep their audio track (Wine has no AAC encoder).
 #  version.dll (Web Browsing): loaded by chrome.exe; adds --use-angle=vulkan to PCMark's
 #    Chromium (its default ANGLE-on-D3D11 path often never draws a frame under DXVK).
 # Wine's H.264 encoder (mfh264enc) also needs a GStreamer H.264 encoder; Proton ships none.
@@ -829,6 +831,36 @@ pcmark_rpcss_fix() { # prefix
   reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' rpcss.exe native,builtin
 }
 
+# PCMark 10 Video Editing: OpenCL for its ffmpeg (compat/opencl, compat/wine-opencl). Proton
+# disables Wine's OpenCL (opencl=n,d) and builds it without an OpenCL library; the prefix gets
+# a native OpenCL.dll forwarding to the helper's Wine OpenCL build, installed next to Proton's
+# DLLs (the launch wrapper restores it after Proton updates).
+pcmark_opencl_fix() { # prefix
+  local pfx=$1 lib s32
+  lib="$(proton_dir)/files/lib/wine"
+  s32="$pfx/drive_c/windows/system32"
+  [[ -d $lib/x86_64-unix && -d $s32 ]] || return 1
+  install -m644 "$HERE/compat/opencl/opencl.dll" "$STEAM_ROOT/3dmark-helper-opencl.dll"
+  install -m644 "$HERE/compat/wine-opencl/opencl_wine.dll" "$STEAM_ROOT/3dmark-helper-opencl_wine.dll"
+  install -m644 "$HERE/compat/wine-opencl/opencl.so" "$STEAM_ROOT/3dmark-helper-opencl.so"
+  opencl_install_proton "$lib" || return 1
+  rm -f "$s32/opencl.dll" "$s32/opencl_wine.dll"
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl.dll" "$s32/opencl.dll"
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl_wine.dll" "$s32/opencl_wine.dll"
+}
+
+# the helper's Wine OpenCL into a Proton's lib/wine, with the host's OpenCL vendor files
+opencl_install_proton() { # proton lib/wine dir
+  local lib=$1 icd
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl_wine.dll" "$lib/x86_64-windows/opencl_wine.dll" || return 1
+  install -m644 "$STEAM_ROOT/3dmark-helper-opencl.so" "$lib/x86_64-unix/opencl.so" || return 1
+  mkdir -p "$lib/x86_64-unix/opencl-vendors"
+  for icd in /etc/OpenCL/vendors/*.icd; do
+    [[ -f $icd ]] && install -m644 "$icd" "$lib/x86_64-unix/opencl-vendors/"
+  done
+  return 0
+}
+
 pcmark_video_fix() {
   local id=$1 pfx s32 wine_dir n extra ok_all=1
   pfx=$(app_prefix "$id") || return 0
@@ -840,6 +872,10 @@ pcmark_video_fix() {
   # Productivity: inside Steam's runtime container LibreOffice's Skia/Vulkan renderer stalls
   # (cold start > 30 s, each edit ~70 s); its classic renderer is fast. Only LibreOffice reads it.
   set_env_line SAL_DISABLESKIA 1
+  # Video Editing: ffmpeg needs OpenCL.dll; Media Foundation transcoding (compat/mf) needs
+  # the GStreamer MP4 source: Proton's default one can't decode its H.264 (no bitstream filter)
+  pcmark_opencl_fix "$pfx" || warn "PCMark 10: OpenCL for Video Editing not installed"
+  reg_set "$pfx/user.reg" 'Software\Wine\MediaFoundation' DisableGstByteStreamHandler dword:00000000
   s32="$pfx/drive_c/windows/system32"
   wine_dir="$(proton_dir)/files/lib/wine/x86_64-windows"
   for n in "${MF_WRAPPERS[@]}"; do
@@ -863,6 +899,10 @@ pcmark_video_fix() {
       install -m644 "$wine_dir/$n.dll" "$s32/${n}_wine.dll"
       reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' "$n" native,builtin
     done
+    # Video Editing: AAC encoder MFT (compat/aacenc), loaded by mf.dll from its own folder
+    install -m644 "$HERE/compat/aacenc/aacenc.dll" "$STEAM_ROOT/3dmark-helper-aacenc.dll"
+    rm -f "$s32/aacenc.dll"
+    install -m644 "$STEAM_ROOT/3dmark-helper-aacenc.dll" "$s32/aacenc.dll"
   else
     warn "PCMark 10 Video Conferencing wrappers not installed (update linux-steam-3dmark-helper)"
   fi

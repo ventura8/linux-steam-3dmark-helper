@@ -226,3 +226,4 @@ __marimo__/
 !/lib/
 compat/*/build/
 !compat/wine-nvml/nvml.so
+!compat/wine-opencl/opencl.so

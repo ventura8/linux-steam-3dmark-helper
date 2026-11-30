@@ -64,9 +64,7 @@ MFCreateSourceResolver
 MFCreateStandardQualityManager
 MFCreateTopology
 MFCreateTopologyNode
-MFCreateTranscodeProfile
 MFCreateTranscodeSinkActivate
-MFCreateTranscodeTopology
 MFCreateUrlmonSchemePlugin
 MFCreateVideoRenderer
 MFCreateVideoRendererActivate
@@ -80,4 +78,3 @@ MFGetTopoNodeCurrentType
 MFReadSequencerSegmentOffset
 MFRequireProtectedEnvironment
 MFShutdownObject
-MFTranscodeGetAudioOutputAvailableTypes

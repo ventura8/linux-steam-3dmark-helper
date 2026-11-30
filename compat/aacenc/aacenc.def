@@ -1,0 +1,4 @@
+LIBRARY aacenc.dll
+EXPORTS
+  DllGetClassObject PRIVATE
+  DllCanUnloadNow PRIVATE
