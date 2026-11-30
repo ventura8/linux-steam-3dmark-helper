@@ -1,0 +1,764 @@
+/*
+ * Media Foundation transcode API for PCMark 10 under Proton (linux-steam-3dmark-helper).
+ *
+ * PCMark 10's Video Editing workload transcodes with MFCreateTranscodeProfile and
+ * MFCreateTranscodeTopology. Wine has neither (unimplemented exports: the calling thread
+ * aborts and the workload waits forever). This implements both the way Windows documents
+ * them: the profile holds audio, video and container attribute stores; the topology is
+ * source stream -> encoder MFT -> stream of an MPEG-4 file sink, one branch per selected
+ * stream. The media session's topology loader then inserts decoders and converters.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#define COBJMACROS
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mferror.h>
+#include <mftransform.h>
+#include <shlwapi.h>
+
+#define LOG(...) do { char log_[256]; wsprintfA(log_, "3dmark-helper mf: " __VA_ARGS__); OutputDebugStringA(log_); } while (0)
+
+HRESULT WINAPI wine_MFCreateTopologyNode(MF_TOPOLOGY_TYPE type, IMFTopologyNode **node);
+HRESULT WINAPI wine_MFCreateTopology(IMFTopology **topology);
+HRESULT WINAPI wine_MFCreateMPEG4MediaSink(IMFByteStream *stream, IMFMediaType *video,
+        IMFMediaType *audio, IMFMediaSink **sink);
+HRESULT WINAPI MFCreateCollection(IMFCollection **collection);
+HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream *stream, IMFByteStream **bytestream);
+HRESULT WINAPI wine_MFTranscodeGetAudioOutputAvailableTypes(REFGUID subtype, DWORD flags,
+        IMFAttributes *config, IMFCollection **types);
+
+/* Wine has no AAC encoder. Until it has one, AAC output types are still listed (so the
+ * app configures its transcode) and MFCreateTranscodeTopology leaves the audio stream out:
+ * the output file has video only. Logged, as it makes the workload slightly lighter. */
+HRESULT WINAPI MFTranscodeGetAudioOutputAvailableTypes(REFGUID subtype, DWORD flags,
+        IMFAttributes *config, IMFCollection **types)
+{
+    static const UINT32 rates[] = { 48000, 44100 };
+    IMFCollection *list;
+    IMFMediaType *type;
+    HRESULT hr;
+    UINT i;
+
+    hr = wine_MFTranscodeGetAudioOutputAvailableTypes(subtype, flags, config, types);
+    if (hr != MF_E_TRANSCODE_NO_MATCHING_ENCODER || !IsEqualGUID(subtype, &MFAudioFormat_AAC)) return hr;
+    LOG("no AAC encoder: listing AAC types, audio will be left out of transcodes\n");
+    if (FAILED(hr = MFCreateCollection(&list))) return hr;
+    for (i = 0; i < ARRAYSIZE(rates); i++)
+    {
+        if (FAILED(MFCreateMediaType(&type))) continue;
+        IMFMediaType_SetGUID(type, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
+        IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE, &MFAudioFormat_AAC);
+        IMFMediaType_SetUINT32(type, &MF_MT_AUDIO_NUM_CHANNELS, 2);
+        IMFMediaType_SetUINT32(type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, rates[i]);
+        IMFMediaType_SetUINT32(type, &MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        IMFMediaType_SetUINT32(type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);
+        IMFMediaType_SetUINT32(type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, 1);
+        IMFMediaType_SetUINT32(type, &MF_MT_AAC_PAYLOAD_TYPE, 0);
+        IMFMediaType_SetUINT32(type, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
+        IMFCollection_AddElement(list, (IUnknown *)type);
+        IMFMediaType_Release(type);
+    }
+    *types = list;
+    return S_OK;
+}
+
+/* IMFTranscodeProfile (mfidl.idl); MinGW's header declares it without methods */
+typedef struct profile_vtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID riid, void **obj);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
+    ULONG (STDMETHODCALLTYPE *Release)(void *iface);
+    HRESULT (STDMETHODCALLTYPE *SetAudioAttributes)(void *iface, IMFAttributes *attrs);
+    HRESULT (STDMETHODCALLTYPE *GetAudioAttributes)(void *iface, IMFAttributes **attrs);
+    HRESULT (STDMETHODCALLTYPE *SetVideoAttributes)(void *iface, IMFAttributes *attrs);
+    HRESULT (STDMETHODCALLTYPE *GetVideoAttributes)(void *iface, IMFAttributes **attrs);
+    HRESULT (STDMETHODCALLTYPE *SetContainerAttributes)(void *iface, IMFAttributes *attrs);
+    HRESULT (STDMETHODCALLTYPE *GetContainerAttributes)(void *iface, IMFAttributes **attrs);
+} profile_vtbl;
+
+static const GUID IID_TranscodeProfile =
+    { 0x4adfdba3, 0x7ab0, 0x4953, { 0xa6, 0x2b, 0x46, 0x1e, 0x7f, 0xf3, 0xda, 0x1e } };
+
+struct profile
+{
+    const profile_vtbl *vtbl;
+    LONG refcount;
+    IMFAttributes *audio, *video, *container;
+};
+
+static HRESULT STDMETHODCALLTYPE profile_QueryInterface(void *iface, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_TranscodeProfile) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        InterlockedIncrement(&((struct profile *)iface)->refcount);
+        return S_OK;
+    }
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE profile_AddRef(void *iface)
+{
+    return InterlockedIncrement(&((struct profile *)iface)->refcount);
+}
+
+static ULONG STDMETHODCALLTYPE profile_Release(void *iface)
+{
+    struct profile *p = iface;
+    ULONG ref = InterlockedDecrement(&p->refcount);
+
+    if (!ref)
+    {
+        if (p->audio) IMFAttributes_Release(p->audio);
+        if (p->video) IMFAttributes_Release(p->video);
+        if (p->container) IMFAttributes_Release(p->container);
+        HeapFree(GetProcessHeap(), 0, p);
+    }
+    return ref;
+}
+
+/* the profile keeps its own copy, as Windows does */
+static HRESULT set_attrs(IMFAttributes **slot, IMFAttributes *attrs)
+{
+    IMFAttributes *copy = NULL;
+    HRESULT hr;
+
+    if (attrs)
+    {
+        if (FAILED(hr = MFCreateAttributes(&copy, 0))) return hr;
+        if (FAILED(hr = IMFAttributes_CopyAllItems(attrs, copy)))
+        {
+            IMFAttributes_Release(copy);
+            return hr;
+        }
+    }
+    if (*slot) IMFAttributes_Release(*slot);
+    *slot = copy;
+    return S_OK;
+}
+
+static HRESULT get_attrs(IMFAttributes *slot, IMFAttributes **attrs)
+{
+    if (!attrs) return E_POINTER;
+    if ((*attrs = slot)) IMFAttributes_AddRef(slot);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE profile_SetAudio(void *i, IMFAttributes *a) { return set_attrs(&((struct profile *)i)->audio, a); }
+static HRESULT STDMETHODCALLTYPE profile_GetAudio(void *i, IMFAttributes **a) { return get_attrs(((struct profile *)i)->audio, a); }
+static HRESULT STDMETHODCALLTYPE profile_SetVideo(void *i, IMFAttributes *a) { return set_attrs(&((struct profile *)i)->video, a); }
+static HRESULT STDMETHODCALLTYPE profile_GetVideo(void *i, IMFAttributes **a) { return get_attrs(((struct profile *)i)->video, a); }
+static HRESULT STDMETHODCALLTYPE profile_SetContainer(void *i, IMFAttributes *a) { return set_attrs(&((struct profile *)i)->container, a); }
+static HRESULT STDMETHODCALLTYPE profile_GetContainer(void *i, IMFAttributes **a) { return get_attrs(((struct profile *)i)->container, a); }
+
+static const profile_vtbl profile_vtable =
+{
+    profile_QueryInterface, profile_AddRef, profile_Release,
+    profile_SetAudio, profile_GetAudio, profile_SetVideo, profile_GetVideo,
+    profile_SetContainer, profile_GetContainer,
+};
+
+HRESULT WINAPI MFCreateTranscodeProfile(IMFTranscodeProfile **out)
+{
+    struct profile *p;
+
+    if (!out) return E_POINTER;
+    if (!(p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*p)))) return E_OUTOFMEMORY;
+    p->vtbl = &profile_vtable;
+    p->refcount = 1;
+    *out = (IMFTranscodeProfile *)p;
+    LOG("MFCreateTranscodeProfile\n");
+    return S_OK;
+}
+
+/* output type: the profile's attributes, completed from the source's current type */
+static HRESULT output_type(IMFAttributes *attrs, IMFMediaType *source, REFGUID major, IMFMediaType **out)
+{
+    static const GUID *inherit_video[] = { &MF_MT_FRAME_SIZE, &MF_MT_FRAME_RATE,
+        &MF_MT_PIXEL_ASPECT_RATIO, &MF_MT_INTERLACE_MODE };
+    static const GUID *inherit_audio[] = { &MF_MT_AUDIO_NUM_CHANNELS,
+        &MF_MT_AUDIO_SAMPLES_PER_SECOND, &MF_MT_AUDIO_BITS_PER_SAMPLE };
+    const GUID **keys = IsEqualGUID(major, &MFMediaType_Video) ? inherit_video : inherit_audio;
+    UINT count = IsEqualGUID(major, &MFMediaType_Video) ? ARRAYSIZE(inherit_video) : ARRAYSIZE(inherit_audio);
+    IMFMediaType *type;
+    PROPVARIANT value;
+    HRESULT hr;
+    UINT i;
+
+    if (FAILED(hr = MFCreateMediaType(&type))) return hr;
+    IMFAttributes_CopyAllItems(attrs, (IMFAttributes *)type);
+    IMFMediaType_SetGUID(type, &MF_MT_MAJOR_TYPE, major);
+    for (i = 0; i < count; i++)
+    {
+        PropVariantInit(&value);
+        if (FAILED(IMFMediaType_GetItem(type, keys[i], NULL))
+                && SUCCEEDED(IMFMediaType_GetItem(source, keys[i], &value)))
+            IMFMediaType_SetItem(type, keys[i], &value);
+        PropVariantClear(&value);
+    }
+    if (IsEqualGUID(major, &MFMediaType_Video) && FAILED(IMFMediaType_GetItem(type, &MF_MT_INTERLACE_MODE, NULL)))
+        IMFMediaType_SetUINT32(type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    *out = type;
+    return S_OK;
+}
+
+/* Wine's video encoder drops its input type on every SetOutputType. The topology loader
+ * sets the (unchanged) output type again after connecting the encoder's input, which left
+ * the encoder without an input type. Setting the type it already has is a no-op here. */
+static HRESULT (STDMETHODCALLTYPE *wine_encoder_set_output)(IMFTransform *, DWORD, IMFMediaType *, DWORD);
+
+static HRESULT STDMETHODCALLTYPE encoder_set_output(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
+{
+    IMFMediaType *current;
+    DWORD equal = 0;
+
+    if (type && !(flags & MFT_SET_TYPE_TEST_ONLY)
+            && SUCCEEDED(IMFTransform_GetOutputCurrentType(iface, id, &current)))
+    {
+        HRESULT hr = IMFMediaType_IsEqual(current, type, &equal);
+        IMFMediaType_Release(current);
+        if (hr == S_OK) return S_OK;
+    }
+    return wine_encoder_set_output(iface, id, type, flags);
+}
+
+static HRESULT (STDMETHODCALLTYPE *wine_encoder_set_input)(IMFTransform *, DWORD, IMFMediaType *, DWORD);
+
+/* After a format change the H.264 decoder outputs frames padded to 16 lines (1920x1088,
+ * with a 1080-line display aperture). Windows inserts a video processor to crop; Wine's
+ * session hands the padded type straight to the encoder, which wants 1920x1080 and
+ * rejects it. The padded rows are at the bottom and the stride is unchanged, so the
+ * encoder can take these buffers as its own frame size: give it its frame size instead. */
+static HRESULT STDMETHODCALLTYPE encoder_set_input(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
+{
+    HRESULT hr = wine_encoder_set_input(iface, id, type, flags);
+    IMFMediaType *out, *fixed;
+    UINT64 want, have;
+    UINT32 ww, wh, hw, hh;
+
+    if (hr != MF_E_INVALIDMEDIATYPE || !type) return hr;
+    if (FAILED(IMFTransform_GetOutputCurrentType(iface, id, &out))) return hr;
+    if (SUCCEEDED(IMFMediaType_GetUINT64(out, &MF_MT_FRAME_SIZE, &want))
+            && SUCCEEDED(IMFMediaType_GetUINT64(type, &MF_MT_FRAME_SIZE, &have)))
+    {
+        ww = want >> 32; wh = (UINT32)want; hw = have >> 32; hh = (UINT32)have;
+        if (ww == hw && hh > wh && hh - wh < 16 && SUCCEEDED(MFCreateMediaType(&fixed)))
+        {
+            IMFMediaType_CopyAllItems(type, (IMFAttributes *)fixed);
+            IMFMediaType_SetUINT64(fixed, &MF_MT_FRAME_SIZE, want);
+            IMFMediaType_DeleteItem(fixed, &MF_MT_MINIMUM_DISPLAY_APERTURE);
+            IMFMediaType_DeleteItem(fixed, &MF_MT_GEOMETRIC_APERTURE);
+            IMFMediaType_DeleteItem(fixed, &MF_MT_PAN_SCAN_APERTURE);
+            IMFMediaType_DeleteItem(fixed, &MF_MT_SAMPLE_SIZE);
+            hr = wine_encoder_set_input(iface, id, fixed, flags);
+            LOG("encoder input %ux%u taken as %ux%u: %08lx\n", hw, hh, ww, wh, hr);
+            IMFMediaType_Release(fixed);
+        }
+    }
+    IMFMediaType_Release(out);
+    return hr;
+}
+
+static void patch(void **slot, void *impl);
+
+/* first encoder MFT producing `type`, with its output type already set */
+static HRESULT create_encoder(IMFMediaType *type, BOOL video, BOOL hardware, IMFTransform **out)
+{
+    MFT_REGISTER_TYPE_INFO info;
+    IMFActivate **activates = NULL;
+    UINT32 count = 0, i;
+    IMFTransform *mft;
+    HRESULT hr;
+
+    IMFMediaType_GetMajorType(type, &info.guidMajorType);
+    if (FAILED(hr = IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &info.guidSubtype))) return hr;
+    hr = MFTEnumEx(video ? MFT_CATEGORY_VIDEO_ENCODER : MFT_CATEGORY_AUDIO_ENCODER,
+            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER
+            | (hardware ? MFT_ENUM_FLAG_HARDWARE : 0), NULL, &info, &activates, &count);
+    if (FAILED(hr)) return hr;
+    hr = MF_E_TOPO_CODEC_NOT_FOUND;
+    for (i = 0; i < count; i++)
+    {
+        if (FAILED(hr) && SUCCEEDED(IMFActivate_ActivateObject(activates[i], &IID_IMFTransform, (void **)&mft)))
+        {
+            if (SUCCEEDED(hr = IMFTransform_SetOutputType(mft, 0, type, 0)))
+            {
+                if (video && (void *)mft->lpVtbl->SetOutputType != (void *)encoder_set_output)
+                {
+                    wine_encoder_set_output = mft->lpVtbl->SetOutputType;
+                    patch((void **)&mft->lpVtbl->SetOutputType, (void *)encoder_set_output);
+                    wine_encoder_set_input = mft->lpVtbl->SetInputType;
+                    patch((void **)&mft->lpVtbl->SetInputType, (void *)encoder_set_input);
+                }
+                *out = mft;
+            }
+            else IMFTransform_Release(mft);
+        }
+        IMFActivate_Release(activates[i]);
+    }
+    CoTaskMemFree(activates);
+    return hr;
+}
+
+/* Wine's MPEG-4 sink streams don't implement IMFMediaTypeHandler::IsMediaTypeSupported
+ * (E_NOTIMPL), which the topology loader calls on every output node. Accept the types
+ * whose major type and subtype match the stream's. */
+static HRESULT STDMETHODCALLTYPE sink_type_supported(IMFMediaTypeHandler *iface, IMFMediaType *in,
+        IMFMediaType **out)
+{
+    IMFMediaType *current;
+    GUID a, b, c, d;
+    HRESULT hr;
+
+    if (out) *out = NULL;
+    if (!in) return E_POINTER;
+    if (FAILED(hr = IMFMediaTypeHandler_GetCurrentMediaType(iface, &current))) return hr;
+    hr = SUCCEEDED(IMFMediaType_GetMajorType(in, &a)) && SUCCEEDED(IMFMediaType_GetMajorType(current, &b))
+            && SUCCEEDED(IMFMediaType_GetGUID(in, &MF_MT_SUBTYPE, &c))
+            && SUCCEEDED(IMFMediaType_GetGUID(current, &MF_MT_SUBTYPE, &d))
+            && IsEqualGUID(&a, &b) && IsEqualGUID(&c, &d) ? S_OK : MF_E_INVALIDMEDIATYPE;
+    IMFMediaType_Release(current);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE sink_type_set(IMFMediaTypeHandler *iface, IMFMediaType *type)
+{
+    return sink_type_supported(iface, type, NULL);
+}
+
+/* Wine's MPEG-4 sink leaves these media sink methods unimplemented; a media session needs
+ * them. As on Windows the archive sink is rateless with fixed streams and follows the
+ * presentation clock (it starts accepting samples on OnClockStart). */
+static struct { IMFMediaSink *sink; IMFPresentationClock *clock; } clocks[8];
+
+/* sinks finalized at end of presentation (see stream_place_marker) */
+static struct { IMFMediaSink *sink; LONG ended; BOOL finalized; } finals[8];
+
+static HRESULT STDMETHODCALLTYPE sink_characteristics(IMFMediaSink *iface, DWORD *flags)
+{
+    if (!flags) return E_POINTER;
+    *flags = MEDIASINK_FIXED_STREAMS | MEDIASINK_RATELESS;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE sink_set_clock(IMFMediaSink *iface, IMFPresentationClock *clock)
+{
+    IMFClockStateSink *state;
+    UINT i, slot = ARRAYSIZE(clocks);
+
+    for (i = 0; i < ARRAYSIZE(clocks); i++)
+        if (clocks[i].sink == iface || (!clocks[i].sink && slot == ARRAYSIZE(clocks))) slot = i;
+    if (slot == ARRAYSIZE(clocks)) return E_OUTOFMEMORY;
+    if (FAILED(IMFMediaSink_QueryInterface(iface, &IID_IMFClockStateSink, (void **)&state))) return E_NOINTERFACE;
+    if (clocks[slot].clock)
+    {
+        IMFPresentationClock_RemoveClockStateSink(clocks[slot].clock, state);
+        IMFPresentationClock_Release(clocks[slot].clock);
+    }
+    clocks[slot].sink = iface;
+    if ((clocks[slot].clock = clock))
+    {
+        IMFPresentationClock_AddRef(clock);
+        IMFPresentationClock_AddClockStateSink(clock, state);
+    }
+    IMFClockStateSink_Release(state);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE sink_get_clock(IMFMediaSink *iface, IMFPresentationClock **clock)
+{
+    UINT i;
+
+    if (!clock) return E_POINTER;
+    for (i = 0; i < ARRAYSIZE(clocks); i++)
+        if (clocks[i].sink == iface && clocks[i].clock)
+        {
+            IMFPresentationClock_AddRef((*clock = clocks[i].clock));
+            return S_OK;
+        }
+    return MF_E_NO_CLOCK;
+}
+
+/* Windows' media session finalizes archive sinks when the presentation ends, before
+ * MESessionEnded; Wine's only on Close. PCMark opens the output file right after
+ * MESessionEnded, so the sink is finalized here, once every stream reached the end. */
+struct finalize_wait
+{
+    IMFAsyncCallback IMFAsyncCallback_iface;
+    HANDLE done;
+};
+
+static HRESULT STDMETHODCALLTYPE wait_QueryInterface(IMFAsyncCallback *iface, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_IMFAsyncCallback) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        return S_OK;
+    }
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE wait_AddRef(IMFAsyncCallback *iface) { return 2; }
+static ULONG STDMETHODCALLTYPE wait_Release(IMFAsyncCallback *iface) { return 1; }
+static HRESULT STDMETHODCALLTYPE wait_GetParameters(IMFAsyncCallback *iface, DWORD *flags, DWORD *queue)
+{
+    return E_NOTIMPL;
+}
+static HRESULT (STDMETHODCALLTYPE *wine_end_finalize)(IMFFinalizableMediaSink *, IMFAsyncResult *);
+static HRESULT finalize_hr;
+static HRESULT STDMETHODCALLTYPE wait_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
+{
+    struct finalize_wait *wait = CONTAINING_RECORD(iface, struct finalize_wait, IMFAsyncCallback_iface);
+    IMFFinalizableMediaSink *sink;
+
+    if (SUCCEEDED(IMFAsyncResult_GetState(result, (IUnknown **)&sink)))
+    {
+        finalize_hr = wine_end_finalize(sink, result);
+        IMFFinalizableMediaSink_Release(sink);
+    }
+    SetEvent(wait->done);
+    return S_OK;
+}
+static IMFAsyncCallbackVtbl wait_vtbl =
+    { wait_QueryInterface, wait_AddRef, wait_Release, wait_GetParameters, wait_Invoke };
+
+static HRESULT (STDMETHODCALLTYPE *wine_begin_finalize)(IMFFinalizableMediaSink *, IMFAsyncCallback *, IUnknown *);
+
+static void finalize_now(IMFMediaSink *media_sink)
+{
+    struct finalize_wait wait = { { &wait_vtbl }, CreateEventW(NULL, TRUE, FALSE, NULL) };
+    IMFFinalizableMediaSink *sink;
+
+    if (FAILED(IMFMediaSink_QueryInterface(media_sink, &IID_IMFFinalizableMediaSink, (void **)&sink))) return;
+    finalize_hr = E_FAIL;
+    if (SUCCEEDED(wine_begin_finalize(sink, &wait.IMFAsyncCallback_iface, (IUnknown *)sink)))
+        WaitForSingleObject(wait.done, 60000);
+    LOG("finalized MPEG-4 sink at end of presentation: %08lx\n", finalize_hr);
+    CloseHandle(wait.done);
+    IMFFinalizableMediaSink_Release(sink);
+}
+
+static HRESULT STDMETHODCALLTYPE stream_place_marker(IMFStreamSink *iface, MFSTREAMSINK_MARKER_TYPE type,
+        const PROPVARIANT *value, const PROPVARIANT *context)
+{
+    IMFMediaSink *sink;
+    DWORD streams = 0;
+    UINT i;
+
+    if (type == MFSTREAMSINK_MARKER_ENDOFSEGMENT && SUCCEEDED(IMFStreamSink_GetMediaSink(iface, &sink)))
+    {
+        IMFMediaSink_GetStreamSinkCount(sink, &streams);
+        for (i = 0; i < ARRAYSIZE(finals); i++)
+            if (finals[i].sink == sink)
+            {
+                if (InterlockedIncrement(&finals[i].ended) == (LONG)streams && !finals[i].finalized)
+                {
+                    finalize_now(sink);
+                    finals[i].finalized = TRUE;
+                }
+                break;
+            }
+        IMFMediaSink_Release(sink);
+    }
+    return IMFStreamSink_QueueEvent(iface, MEStreamSinkMarker, &GUID_NULL, S_OK, context);
+}
+
+/* the session finalizes again on Close: already done, complete at once */
+static HRESULT STDMETHODCALLTYPE sink_begin_finalize(IMFFinalizableMediaSink *iface, IMFAsyncCallback *callback,
+        IUnknown *state)
+{
+    IMFAsyncResult *result;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(finals); i++)
+        if (finals[i].sink == (IMFMediaSink *)iface && finals[i].finalized)
+        {
+            if (FAILED(hr = MFCreateAsyncResult(NULL, callback, state, &result))) return hr;
+            hr = MFInvokeCallback(result);
+            IMFAsyncResult_Release(result);
+            return hr;
+        }
+    return wine_begin_finalize(iface, callback, state);
+}
+
+static HRESULT STDMETHODCALLTYPE sink_end_finalize(IMFFinalizableMediaSink *iface, IMFAsyncResult *result)
+{
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(finals); i++)
+        if (finals[i].sink == (IMFMediaSink *)iface && finals[i].finalized)
+            return S_OK;
+    return wine_end_finalize(iface, result);
+}
+
+static HRESULT STDMETHODCALLTYPE stream_flush(IMFStreamSink *iface)
+{
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE clock_set_rate(IMFClockStateSink *iface, MFTIME time, float rate)
+{
+    return S_OK;
+}
+
+/* A media session sends a stream sink samples only when it asks for them
+ * (MEStreamSinkRequestSample); Wine's MPEG-4 sink, written for the sink writer, never
+ * asks. Ask once when the clock starts the sink and again after every sample. */
+static HRESULT (STDMETHODCALLTYPE *wine_clock_start)(IMFClockStateSink *, MFTIME, LONGLONG);
+static HRESULT (STDMETHODCALLTYPE *wine_process_sample)(IMFStreamSink *, IMFSample *);
+
+static HRESULT STDMETHODCALLTYPE clock_start(IMFClockStateSink *iface, MFTIME time, LONGLONG offset)
+{
+    IMFMediaSink *sink;
+    IMFStreamSink *stream;
+    DWORD count = 0, i;
+    HRESULT hr = wine_clock_start(iface, time, offset);
+
+    if (SUCCEEDED(hr) && SUCCEEDED(IMFClockStateSink_QueryInterface(iface, &IID_IMFMediaSink, (void **)&sink)))
+    {
+        IMFMediaSink_GetStreamSinkCount(sink, &count);
+        for (i = 0; i < count; i++)
+            if (SUCCEEDED(IMFMediaSink_GetStreamSinkByIndex(sink, i, &stream)))
+            {
+                IMFStreamSink_QueueEvent(stream, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
+                IMFStreamSink_Release(stream);
+            }
+        IMFMediaSink_Release(sink);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMFSample *sample)
+{
+    HRESULT hr = wine_process_sample(iface, sample);
+
+    if (SUCCEEDED(hr)) IMFStreamSink_QueueEvent(iface, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
+    return hr;
+}
+
+static void patch(void **slot, void *impl)
+{
+    DWORD old;
+
+    if (*slot != impl && VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old))
+    {
+        *slot = impl;
+        VirtualProtect(slot, sizeof(*slot), old, &old);
+    }
+}
+
+static void hook_mpeg4_sink(IMFMediaSink *sink, IMFStreamSink *stream_sink)
+{
+    IMFMediaTypeHandler *handler;
+    IMFClockStateSink *state;
+
+    IMFFinalizableMediaSink *fin;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(finals); i++)
+        if (finals[i].sink == sink) break;
+    if (i == ARRAYSIZE(finals))
+        for (i = 0; i < ARRAYSIZE(finals); i++)
+            if (!finals[i].sink || finals[i].finalized)
+            {
+                finals[i].sink = sink;
+                finals[i].ended = 0;
+                finals[i].finalized = FALSE;
+                break;
+            }
+    if (SUCCEEDED(IMFMediaSink_QueryInterface(sink, &IID_IMFFinalizableMediaSink, (void **)&fin)))
+    {
+        if ((void *)fin->lpVtbl->BeginFinalize != (void *)sink_begin_finalize)
+        {
+            wine_begin_finalize = fin->lpVtbl->BeginFinalize;
+            wine_end_finalize = fin->lpVtbl->EndFinalize;
+            patch((void **)&fin->lpVtbl->BeginFinalize, (void *)sink_begin_finalize);
+            patch((void **)&fin->lpVtbl->EndFinalize, (void *)sink_end_finalize);
+        }
+        IMFFinalizableMediaSink_Release(fin);
+    }
+    patch((void **)&sink->lpVtbl->GetCharacteristics, (void *)sink_characteristics);
+    patch((void **)&sink->lpVtbl->SetPresentationClock, (void *)sink_set_clock);
+    patch((void **)&sink->lpVtbl->GetPresentationClock, (void *)sink_get_clock);
+    patch((void **)&stream_sink->lpVtbl->PlaceMarker, (void *)stream_place_marker);
+    patch((void **)&stream_sink->lpVtbl->Flush, (void *)stream_flush);
+    if ((void *)stream_sink->lpVtbl->ProcessSample != (void *)stream_process_sample)
+    {
+        wine_process_sample = stream_sink->lpVtbl->ProcessSample;
+        patch((void **)&stream_sink->lpVtbl->ProcessSample, (void *)stream_process_sample);
+    }
+    if (SUCCEEDED(IMFMediaSink_QueryInterface(sink, &IID_IMFClockStateSink, (void **)&state)))
+    {
+        patch((void **)&state->lpVtbl->OnClockSetRate, (void *)clock_set_rate);
+        if ((void *)state->lpVtbl->OnClockStart != (void *)clock_start)
+        {
+            wine_clock_start = state->lpVtbl->OnClockStart;
+            patch((void **)&state->lpVtbl->OnClockStart, (void *)clock_start);
+        }
+        IMFClockStateSink_Release(state);
+    }
+    if (SUCCEEDED(IMFStreamSink_GetMediaTypeHandler(stream_sink, &handler)))
+    {
+        patch((void **)&handler->lpVtbl->IsMediaTypeSupported, (void *)sink_type_supported);
+        patch((void **)&handler->lpVtbl->SetCurrentMediaType, (void *)sink_type_set);
+        IMFMediaTypeHandler_Release(handler);
+    }
+    LOG("hooked MPEG-4 sink\n");
+}
+
+static HRESULT add_branch(IMFTopology *topology, IMFMediaSource *source, IMFPresentationDescriptor *pd,
+        IMFStreamDescriptor *sd, IMFTransform *encoder, IMFStreamSink *stream_sink)
+{
+    IMFTopologyNode *src = NULL, *enc = NULL, *out = NULL;
+    HRESULT hr;
+
+    if (FAILED(hr = wine_MFCreateTopologyNode(MF_TOPOLOGY_SOURCESTREAM_NODE, &src))) goto done;
+    IMFTopologyNode_SetUnknown(src, &MF_TOPONODE_SOURCE, (IUnknown *)source);
+    IMFTopologyNode_SetUnknown(src, &MF_TOPONODE_PRESENTATION_DESCRIPTOR, (IUnknown *)pd);
+    IMFTopologyNode_SetUnknown(src, &MF_TOPONODE_STREAM_DESCRIPTOR, (IUnknown *)sd);
+    if (FAILED(hr = wine_MFCreateTopologyNode(MF_TOPOLOGY_OUTPUT_NODE, &out))) goto done;
+    IMFTopologyNode_SetObject(out, (IUnknown *)stream_sink);
+    IMFTopology_AddNode(topology, src);
+    IMFTopology_AddNode(topology, out);
+    if (encoder)
+    {
+        if (FAILED(hr = wine_MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &enc))) goto done;
+        IMFTopologyNode_SetObject(enc, (IUnknown *)encoder);
+        IMFTopology_AddNode(topology, enc);
+        IMFTopologyNode_ConnectOutput(src, 0, enc, 0);
+        hr = IMFTopologyNode_ConnectOutput(enc, 0, out, 0);
+    }
+    else hr = IMFTopologyNode_ConnectOutput(src, 0, out, 0);
+done:
+    if (src) IMFTopologyNode_Release(src);
+    if (enc) IMFTopologyNode_Release(enc);
+    if (out) IMFTopologyNode_Release(out);
+    return hr;
+}
+
+HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IMFTranscodeProfile *profile_iface,
+        IMFTopology **out)
+{
+    struct profile *profile = (struct profile *)profile_iface;
+    IMFPresentationDescriptor *pd = NULL;
+    IMFStreamDescriptor *sds[2] = { NULL, NULL };      /* video, audio */
+    IMFMediaType *types[2] = { NULL, NULL };
+    IMFTransform *encoders[2] = { NULL, NULL };
+    IMFByteStream *stream = NULL;
+    IMFMediaSink *sink = NULL;
+    IMFTopology *topology = NULL;
+    UINT32 mode = MF_TRANSCODE_TOPOLOGYMODE_SOFTWARE_ONLY;
+    DWORD count = 0, i, sink_index = 0;
+    HRESULT hr;
+
+    LOG("MFCreateTranscodeTopology %p %ls\n", source, url ? url : L"-");
+    if (!source || !url || !profile || !out) return E_POINTER;
+    *out = NULL;
+    if (profile->container)
+        IMFAttributes_GetUINT32(profile->container, &MF_TRANSCODE_TOPOLOGYMODE, &mode);
+    if (FAILED(hr = IMFMediaSource_CreatePresentationDescriptor(source, &pd))) goto done;
+    IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &count);
+    for (i = 0; i < count; i++)
+    {
+        IMFStreamDescriptor *sd;
+        IMFMediaTypeHandler *handler;
+        IMFMediaType *current = NULL;
+        GUID major = GUID_NULL;
+        BOOL selected;
+        int k = -1;
+
+        if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(pd, i, &selected, &sd))) continue;
+        if (SUCCEEDED(IMFStreamDescriptor_GetMediaTypeHandler(sd, &handler)))
+        {
+            IMFMediaTypeHandler_GetMajorType(handler, &major);
+            IMFMediaTypeHandler_GetCurrentMediaType(handler, &current);
+            IMFMediaTypeHandler_Release(handler);
+        }
+        if (IsEqualGUID(&major, &MFMediaType_Video) && profile->video && !sds[0]) k = 0;
+        else if (IsEqualGUID(&major, &MFMediaType_Audio) && profile->audio && !sds[1]) k = 1;
+        if (k >= 0 && current
+                && SUCCEEDED(output_type(k ? profile->audio : profile->video, current, &major, &types[k])))
+        {
+            IMFPresentationDescriptor_SelectStream(pd, i);
+            sds[k] = sd;
+        }
+        else
+        {
+            IMFPresentationDescriptor_DeselectStream(pd, i);
+            IMFStreamDescriptor_Release(sd);
+        }
+        if (current) IMFMediaType_Release(current);
+    }
+    if (!sds[0] && !sds[1])
+    {
+        hr = MF_E_TOPO_CODEC_NOT_FOUND;
+        goto done;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        if (!sds[i]) continue;
+        if (FAILED(hr = create_encoder(types[i], i == 0, mode == MF_TRANSCODE_TOPOLOGYMODE_HARDWARE_ALLOWED, &encoders[i])))
+        {
+            LOG("no %s encoder: %08lx\n", i ? "audio" : "video", hr);
+            if (!i || !sds[0]) goto done;
+            /* no audio encoder (Wine has no AAC encoder): video only */
+            for (count = 0; ; count++)
+            {
+                IMFStreamDescriptor *sd;
+                BOOL selected;
+                if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(pd, count, &selected, &sd))) break;
+                if (sd == sds[1]) IMFPresentationDescriptor_DeselectStream(pd, count);
+                IMFStreamDescriptor_Release(sd);
+            }
+            IMFStreamDescriptor_Release(sds[1]);
+            sds[1] = NULL;
+            IMFMediaType_Release(types[1]);
+            types[1] = NULL;
+            hr = S_OK;
+        }
+    }
+    /* Wine's file byte stream can't be closed (IMFByteStream::Close is a stub) and denies
+     * readers; write through a stream that shares the file, as the app opens it right after */
+    {
+        IStream *file;
+        if (FAILED(hr = SHCreateStreamOnFileEx(url, STGM_CREATE | STGM_READWRITE | STGM_SHARE_DENY_NONE,
+                FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &file)))
+            goto done;
+        hr = MFCreateMFByteStreamOnStream(file, &stream);
+        IStream_Release(file);
+        if (FAILED(hr)) goto done;
+    }
+    if (FAILED(hr = wine_MFCreateMPEG4MediaSink(stream, types[0], types[1], &sink))) goto done;
+    if (FAILED(hr = wine_MFCreateTopology(&topology))) goto done;
+    for (i = 0; i < 2; i++)
+    {
+        IMFStreamSink *stream_sink;
+
+        if (!sds[i]) continue;
+        if (FAILED(hr = IMFMediaSink_GetStreamSinkByIndex(sink, sink_index++, &stream_sink))) goto done;
+        hook_mpeg4_sink(sink, stream_sink);
+        hr = add_branch(topology, source, pd, sds[i], encoders[i], stream_sink);
+        IMFStreamSink_Release(stream_sink);
+        if (FAILED(hr)) goto done;
+    }
+    *out = topology;
+    topology = NULL;
+    hr = S_OK;
+done:
+    LOG("MFCreateTranscodeTopology -> %08lx\n", hr);
+    for (i = 0; i < 2; i++)
+    {
+        if (sds[i]) IMFStreamDescriptor_Release(sds[i]);
+        if (types[i]) IMFMediaType_Release(types[i]);
+        if (encoders[i]) IMFTransform_Release(encoders[i]);
+    }
+    if (topology) IMFTopology_Release(topology);
+    if (sink) IMFMediaSink_Release(sink);
+    if (stream) IMFByteStream_Release(stream);
+    if (pd) IMFPresentationDescriptor_Release(pd);
+    return hr;
+}

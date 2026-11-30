@@ -31,13 +31,14 @@ build() { # name, own exports, functions the wrapper imports from <name>_wine.dl
   } >"$b/${name}_wine.def"
   "$dlltool" -d "$b/${name}_wine.def" -l "$b/lib${name}_wine.a"
   "$cc" -O2 -shared -s -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup \
-    -o "$name/$name.dll" "$name"/*.c "$b/$name.def" "$b/lib${name}_wine.a" -luuid -lmfuuid -lole32 -lntdll
+    -o "$name/$name.dll" "$name"/*.c "$b/$name.def" "$b/lib${name}_wine.a" -luuid -lmfuuid -lole32 -lntdll -lmfplat -lshlwapi
   sha256sum "$name/$name.dll"
 }
 
 build mfplat "MFCreateVideoMediaTypeFromBitMapInfoHeaderEx MFCreateEventQueue" \
   "MFCreateVideoMediaTypeFromSubtype MFGetStrideForBitmapInfoHeader MFCalculateImageSize MFCreateEventQueue MFCreateMediaEvent"
-build mf "MFCreateTopoLoader MFGetService MFCreateMediaSession" "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession"
+build mf "MFCreateTopoLoader MFGetService MFCreateMediaSession MFCreateTranscodeProfile MFCreateTranscodeTopology MFTranscodeGetAudioOutputAvailableTypes" \
+  "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession MFCreateTopology MFCreateMPEG4MediaSink MFTranscodeGetAudioOutputAvailableTypes"
 build userenv "DeriveAppContainerSidFromAppContainerName" ""
 build cryptbase "" ""
 build version "" ""
