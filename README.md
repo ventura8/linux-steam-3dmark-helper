@@ -45,6 +45,8 @@ cd linux-steam-3dmark-helper
 
 Supported apps: **3DMark** (223850), **3DMark 11** (205270), **PCMark 10** (524390) — whatever your Steam account owns.
 
+**No paid copy?** `install` then uses the free Steam demos instead: **3DMark Demo** (231350: Steel Nomad, Time Spy, Night Raid, Fire Strike and more, advanced tests locked) and the **PCMark 10 Demo** (524410: the main PCMark 10 benchmark). The helper gets the free license with `steam://install`, so nothing needs buying or clicking, and applies the same fixes to them. No CD key is involved. `DEMO="3dmark pcmark10"` picks the demos even on an account that owns the full apps. 3DMark 11 is no longer sold on Steam; UL gives it away with a public key at <https://benchmarks.ul.com/3dmark11> (outside Steam, not set up by the helper).
+
 What `install` does, with no questions asked:
 
 1. Installs dependencies (sudo): 32-bit Vulkan (`mesa-vulkan-drivers:i386`, `libnvidia-gl-<ver>:i386` on NVIDIA), OCR/X tools for automatic CD keys, and fixes amd64/i386 version skew in apt.

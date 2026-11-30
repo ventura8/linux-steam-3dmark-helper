@@ -11,6 +11,9 @@ VDF="python3 $HERE/lib/vdfedit.py"
 APP_3DMARK=223850
 APP_3DMARK11=205270
 APP_PCMARK10=524390
+# free Steam demos, for accounts that don't own the full apps (installed in their place)
+APP_3DMARK_DEMO=231350
+APP_PCMARK10_DEMO=524410
 APP_PROTON10=3658110   # "Proton 10.0" tool app
 APP_PROTON_EXP=1493710 # "Proton - Experimental"
 APP_SLR3=1628350       # Steam Linux Runtime 3.0 (sniper), required by Proton 10
@@ -50,19 +53,52 @@ confirm() {
 
 app_id() {
   case "${1:-}" in
-    3dmark | 223850) echo $APP_3DMARK ;;
+    3dmark | 223850 | 231350) edition_of $APP_3DMARK $APP_3DMARK_DEMO "$1" ;;
+    3dmark-demo) echo $APP_3DMARK_DEMO ;;
     3dmark11 | 205270) echo $APP_3DMARK11 ;;
-    pcmark10 | 524390) echo $APP_PCMARK10 ;;
+    pcmark10 | 524390 | 524410) edition_of $APP_PCMARK10 $APP_PCMARK10_DEMO "$1" ;;
+    pcmark10-demo) echo $APP_PCMARK10_DEMO ;;
     *) die "unknown app '$1' (use 3dmark, 3dmark11 or pcmark10)" ;;
   esac
 }
 
+# The full app when the account owns or has installed it, else its free Steam demo.
+# A numeric argument picks that app as is.
+edition_of() { # full-id demo-id name-or-id
+  if [[ $3 == "$1" || $3 == "$2" ]]; then
+    echo "$3"
+    return
+  fi
+  if [[ " ${DEMO:-} " == *" $(app_family "$1") "* ]]; then
+    echo "$2"
+    return
+  fi
+  [[ -n ${STEAM_ROOT:-} ]] || detect_steam &>/dev/null || {
+    echo "$1"
+    return
+  }
+  if app_installed "$1"; then echo "$1"; elif app_installed "$2"; then echo "$2"; elif owns_app "$1"; then echo "$1"; else echo "$2"; fi
+}
+# product of an app id: 3dmark, 3dmark11 or pcmark10 (demos count as their product)
+app_family() {
+  case $1 in
+    "$APP_3DMARK" | "$APP_3DMARK_DEMO") echo 3dmark ;;
+    "$APP_3DMARK11") echo 3dmark11 ;;
+    "$APP_PCMARK10" | "$APP_PCMARK10_DEMO") echo pcmark10 ;;
+    *) return 1 ;;
+  esac
+}
+demo_of() { case $1 in "$APP_3DMARK") echo "$APP_3DMARK_DEMO" ;; "$APP_PCMARK10") echo "$APP_PCMARK10_DEMO" ;; *) return 1 ;; esac }
+is_demo() { [[ $1 == "$APP_3DMARK_DEMO" || $1 == "$APP_PCMARK10_DEMO" ]]; }
+
 # Per-app facts. Key locations come from Steam's appinfo (legacykeyregistrylocation);
 # newer 3DMark builds also read Software\UL\3DMark.
 ALL_APPS=(3dmark 3dmark11 pcmark10)
-app_name() { case $1 in "$APP_3DMARK") echo 3DMark ;; "$APP_3DMARK11") echo "3DMark 11" ;; "$APP_PCMARK10") echo "PCMark 10" ;; *) return 1 ;; esac }
-app_exe() { case $1 in "$APP_3DMARK") echo "3DMark/bin/x64/3DMark.exe" ;; "$APP_3DMARK11") echo "3DMark 11/bin/x64/3DMark11.exe" ;; "$APP_PCMARK10") echo "PCMark 10/bin/x64/PCMark10.exe" ;; *) return 1 ;; esac }
-app_proc() { case $1 in "$APP_3DMARK") echo '^[A-Za-z]:[^/]*bin.x64.3DMark[.]exe' ;; "$APP_3DMARK11") echo '^[A-Za-z]:[^/]*bin.x64.3DMark11[.]exe' ;; "$APP_PCMARK10") echo '^[A-Za-z]:[^/]*bin.x64.PCMark10[.]exe' ;; *) return 1 ;; esac }
+app_name() { case $1 in "$APP_3DMARK") echo 3DMark ;; "$APP_3DMARK_DEMO") echo "3DMark Demo" ;; "$APP_3DMARK11") echo "3DMark 11" ;; "$APP_PCMARK10") echo "PCMark 10" ;; "$APP_PCMARK10_DEMO") echo "PCMark 10 Demo" ;; *) return 1 ;; esac }
+# Steam install folder (the PCMark 10 demo installs into "PCMark 10", like the full app)
+app_dir() { case $1 in "$APP_PCMARK10_DEMO") echo "PCMark 10" ;; *) app_name "$1" ;; esac }
+app_exe() { case $(app_family "$1") in 3dmark) echo "$(app_dir "$1")/bin/x64/3DMark.exe" ;; 3dmark11) echo "3DMark 11/bin/x64/3DMark11.exe" ;; pcmark10) echo "PCMark 10/bin/x64/PCMark10.exe" ;; *) return 1 ;; esac }
+app_proc() { case $(app_family "$1") in 3dmark) echo '^[A-Za-z]:[^/]*bin.x64.3DMark[.]exe' ;; 3dmark11) echo '^[A-Za-z]:[^/]*bin.x64.3DMark11[.]exe' ;; pcmark10) echo '^[A-Za-z]:[^/]*bin.x64.PCMark10[.]exe' ;; *) return 1 ;; esac }
 app_keyreg() {
   case $1 in
     "$APP_3DMARK") printf '%s\n' 'HKEY_CURRENT_USER\Software\Futuremark\3DMark' 'HKEY_CURRENT_USER\Software\UL\3DMark' ;;
@@ -71,7 +107,7 @@ app_keyreg() {
   esac
 }
 app_verbs() { echo "d3dcompiler_47"; }
-app_desc() { case $1 in "$APP_3DMARK") echo "GPU and CPU benchmark by UL" ;; "$APP_3DMARK11") echo "DirectX 11 benchmark by UL" ;; "$APP_PCMARK10") echo "PC performance benchmark by UL" ;; *) return 1 ;; esac }
+app_desc() { case $1 in "$APP_3DMARK" | "$APP_3DMARK_DEMO") echo "GPU and CPU benchmark by UL" ;; "$APP_3DMARK11") echo "DirectX 11 benchmark by UL" ;; "$APP_PCMARK10" | "$APP_PCMARK10_DEMO") echo "PC performance benchmark by UL" ;; *) return 1 ;; esac }
 owns_app() {
   local f
   for f in $(user_configs); do grep -q "\"$1\"" "$f" && return 0; done
@@ -242,7 +278,7 @@ launch_options() {
   elif has_gpu 1002 && has_gpu 8086; then
     env+=(DRI_PRIME=1)
   fi
-  [[ $app == "$APP_3DMARK" ]] && env+=("VKD3D_CONFIG=dxr,dxr11")
+  [[ $(app_family "$app") == 3dmark ]] && env+=("VKD3D_CONFIG=dxr,dxr11")
   # extra arguments for the app's (Chromium-based) UI, e.g. UI_ARGS=--use-angle=vulkan
   local extra=${UI_ARGS:-}
   [[ ${OSMESA:-0} == 1 ]] && extra="--use-gl=osmesa${extra:+ $extra}"
@@ -437,7 +473,7 @@ wait_installed() {
 }
 
 install_dir_of() {
-  case $1 in "$APP_PROTON10") echo "Proton 10.0" ;; "$APP_PROTON_EXP") echo "Proton - Experimental" ;; "$APP_SLR3") echo "SteamLinuxRuntime_sniper" ;; *) app_name "$1" ;; esac
+  case $1 in "$APP_PROTON10") echo "Proton 10.0" ;; "$APP_PROTON_EXP") echo "Proton - Experimental" ;; "$APP_SLR3") echo "SteamLinuxRuntime_sniper" ;; *) app_dir "$1" ;; esac
 }
 
 # Queue a download without any Steam dialog: Steam picks up an appmanifest with
@@ -469,11 +505,19 @@ cmd_install_apps() {
   detect_steam || die "Steam not found"
   logged_in || cmd_login
   local id want=()
-  for id in $APP_SLR3 $APP_PROTON_EXP $APP_PROTON10 $APP_3DMARK $APP_3DMARK11 $APP_PCMARK10; do
-    [[ $id == "$APP_3DMARK11" && ${SKIP_3DMARK11:-0} == 1 ]] && continue
-    if [[ $id == "$APP_PCMARK10" || $id == "$APP_3DMARK11" ]] && ! owns_app "$id"; then
-      continue # only install what the account owns
+  local apps=("$APP_SLR3" "$APP_PROTON_EXP" "$APP_PROTON10")
+  # what the account owns; otherwise the free Steam demo (3DMark 11 has none on Steam)
+  for id in "$APP_3DMARK" "$APP_PCMARK10"; do
+    if [[ " ${DEMO:-} " != *" $(app_family "$id") "* ]] && { owns_app "$id" || app_installed "$id"; }; then apps+=("$id"); else
+      apps+=("$(demo_of "$id")")
+      info "$(app_name "$id") is not owned by this Steam account: installing the free $(app_name "$(demo_of "$id")") instead"
     fi
+  done
+  if owns_app "$APP_3DMARK11" || app_installed "$APP_3DMARK11"; then apps+=("$APP_3DMARK11"); else
+    info "3DMark 11 is not sold on Steam any more; UL offers it free (Windows installer, public key) at https://benchmarks.ul.com/3dmark11"
+  fi
+  for id in "${apps[@]}"; do
+    [[ $id == "$APP_3DMARK11" && ${SKIP_3DMARK11:-0} == 1 ]] && continue
     app_installed "$id" && {
       ok "$(install_dir_of "$id") already installed"
       continue
@@ -502,6 +546,14 @@ cmd_install_apps() {
   done
   info "Queued: ${want[*]} — starting Steam in the background to download"
   (steam_cmd -silent &>/tmp/3dmark-helper-steam.log &)
+  # a demo the account has no license for yet is skipped by Steam's stub-manifest pickup;
+  # steam://install grants the free license and starts its download
+  for id in "${want[@]}"; do
+    if is_demo "$id"; then
+      sleep 20
+      (steam_cmd "steam://install/$id" &>>/tmp/3dmark-helper-steam.log &)
+    fi
+  done
   for id in "${want[@]}"; do wait_installed "$id" "$(install_dir_of "$id")"; done
   info "3DMark test DLCs download with the base game when owned; check Steam → 3DMark → Manage → DLC if a test is missing."
 }
@@ -740,7 +792,7 @@ cmd_prefix() {
   verbs=$(app_verbs "$id")
   for v in $verbs; do has_override "$id" "$v" || install_dll "$id" "$v"; done
   for v in $verbs; do has_override "$id" "$v" || die "$v override missing after install ($(app_name "$id"))"; done
-  [[ $id == "$APP_PCMARK10" ]] && pcmark_video_fix "$id"
+  [[ $(app_family "$id") == pcmark10 ]] && pcmark_video_fix "$id"
   ok "$(app_name "$id") prefix ready ($(prefix_proton_version "$id"), native ${verbs// /, })"
 }
 
@@ -1169,7 +1221,7 @@ si_fix_prefix() {
   done
   ok "$(app_name "$id"): SystemInfo service made reachable"
   si_hw_fix "$pfx"
-  if [[ $id == "$APP_3DMARK" ]]; then choros_patch; fi
+  if [[ $(app_family "$id") == 3dmark ]]; then choros_patch "$id"; fi
 }
 
 # Hardware details for UL SystemInfo (32-bit), see compat/{wtsapi32,wine,wine-nvml}:
@@ -1266,8 +1318,8 @@ patch_jar() { # JAR PATCHER
 choros_patch() {
   local m jar
   grep -qw ssse3 /proc/cpuinfo && grep -qw sse4_2 /proc/cpuinfo || return 0
-  m=$(app_manifest "$APP_3DMARK") || return 0
-  jar="$(dirname "$m")/common/3DMark/bin/x64/choros.jar"
+  m=$(app_manifest "${1:-$APP_3DMARK}") || return 0
+  jar="$(dirname "$m")/common/$(app_dir "${1:-$APP_3DMARK}")/bin/x64/choros.jar"
   [[ -f $jar ]] || return 0
   if patch_jar "$jar" "$HERE/lib/chorospatch.py"; then
     ok "3DMark: CPU instruction-set check adjusted for SystemInfo under Wine"
@@ -1279,8 +1331,8 @@ settings_file() {
   local pfx
   pfx=$(app_prefix "$1") || return 1
   case $1 in
-    "$APP_PCMARK10") echo "$pfx/drive_c/users/steamuser/AppData/Local/UL/PCMark 10/app-settings.json" ;;
-    "$APP_3DMARK") echo "$pfx/drive_c/users/steamuser/AppData/Local/UL/3DMark/app-settings.json" ;;
+    "$APP_PCMARK10" | "$APP_PCMARK10_DEMO") echo "$pfx/drive_c/users/steamuser/AppData/Local/UL/PCMark 10/app-settings.json" ;;
+    "$APP_3DMARK" | "$APP_3DMARK_DEMO") echo "$pfx/drive_c/users/steamuser/AppData/Local/UL/3DMark/app-settings.json" ;;
     *) return 1 ;;
   esac
 }
@@ -1361,7 +1413,7 @@ cmd_logs() {
   cmd_doctor >"$tmp/doctor.txt" 2>&1 || true
   cp "$HOME"/steam-$APP_3DMARK.log "$HOME"/steam-$APP_3DMARK11.log "$tmp/" 2>/dev/null || true
   local id pfx
-  for id in $APP_3DMARK $APP_3DMARK11 $APP_PCMARK10; do
+  for id in $APP_3DMARK $APP_3DMARK_DEMO $APP_3DMARK11 $APP_PCMARK10 $APP_PCMARK10_DEMO; do
     pfx=$(app_prefix "$id") || continue
     find "$pfx/drive_c/users" \( -path '*3DMark*' -o -path '*PCMark*' \) \( -name '*.log' -o -name '*.txt' -o -name '*.xml' \) -size -5M -exec cp --parents {} "$tmp/" \; 2>/dev/null || true
   done
@@ -1412,6 +1464,7 @@ Usage: $0 [--ask] <command> [args]   (default: fully automatic)
   shortcuts               add 3DMark / 3DMark 11 to the app menu with proper icons
   logs                    bundle diagnostics into ~/3dmark-helper-logs-*.tar.gz
 Apps: 3dmark, 3dmark11, pcmark10
+Without a paid 3DMark / PCMark 10, the free Steam demos are used (DEMO="3dmark pcmark10" forces them).
 Env: PROTON_TOOL=proton_experimental  OSMESA=1 (blank launcher fix)  SKIP_3DMARK11=1  ASSUME_YES=1
 EOF
 }
