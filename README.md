@@ -97,7 +97,7 @@ NUC — Xubuntu 26.10 (XFCE, X11), Intel Core Ultra 7 255H / **Intel Arc 140T**,
 | 3DMark Port Royal | DXR | ✅ 787 | |
 | 3DMark Steel Nomad | DX12 | ❌ crash at start (vkd3d-proton 3.0) | ✅ **541** |
 | 3DMark 11 Performance | DX11 | | ✅ **P7820** (SystemInfo detects CPU/GPU) |
-| PCMark 10 | mixed | | ⏳ Essentials passes; Productivity in progress (see below) |
+| PCMark 10 | mixed | | ⏳ Essentials, Productivity and Photo Editing pass; Video Editing in progress (see below) |
 
 Laptop — Ubuntu 26.10 (GNOME, Wayland), Intel Core i9-11900H / **RTX 3080 Laptop GPU** (NVIDIA 615, PRIME offload), Snap Steam, Proton Experimental:
 
@@ -121,11 +121,13 @@ Why Experimental is the default: in the current build (`experimental-11.0-202611
 |---|---|
 | Video Conferencing | ✅ passes (was: no H.264 encoder) |
 | Web Browsing | ✅ passes, all four batches (was: Chromium crash, exit code -2) |
-| App Start-up | ✅ passes (was: Firefox hang, then LibreOffice "Failed to create ServiceManager") |
-| Writing | ❌ LibreOffice runs ~30× slower inside the benchmark than outside it; the first start misses Wine's 30 s COM limit |
-| Spreadsheets, Photo / Video Editing, Rendering | not reached yet |
+| App Start-up | ✅ passes (~12 min) |
+| Writing, Spreadsheets | ✅ pass (was: LibreOffice's Skia renderer stalls inside Steam's container) |
+| Photo Editing | ✅ passes |
+| Video Editing | ❌ needs Media Foundation transcoding that Wine lacks; in progress |
+| Rendering and Visualization | not reached yet |
 
-So Essentials passes but a full PCMark 10 run does not produce a score yet.
+So a full PCMark 10 run does not produce a score yet.
 
 Report yours: `./3dmark-helper.sh logs` and open an issue.
 
