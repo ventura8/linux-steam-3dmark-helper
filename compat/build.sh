@@ -42,7 +42,7 @@ build mfplat "MFCreateVideoMediaTypeFromBitMapInfoHeaderEx MFCreateEventQueue" \
   "MFCreateVideoMediaTypeFromSubtype MFGetStrideForBitmapInfoHeader MFCalculateImageSize MFCreateEventQueue MFCreateMediaEvent"
 build opencl "" ""
 build mf "MFCreateTopoLoader MFGetService MFCreateMediaSession MFCreateTranscodeProfile MFCreateTranscodeTopology MFTranscodeGetAudioOutputAvailableTypes" \
-  "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession MFCreateTopology MFCreateMPEG4MediaSink MFTranscodeGetAudioOutputAvailableTypes"
+  "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession MFCreateTopology MFCreateMPEG4MediaSink MFTranscodeGetAudioOutputAvailableTypes MFCreateSampleGrabberSinkActivate"
 build userenv "DeriveAppContainerSidFromAppContainerName" ""
 build cryptbase "" ""
 build version "" ""

@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ### Added
 
-- PCMark 10 Video Editing under Proton: the Media Foundation transcode API (`MFCreateTranscodeProfile`, `MFCreateTranscodeTopology`) and a media-session-ready MPEG-4 sink in the helper's `mf.dll` wrapper, Wine's GStreamer MP4 source for the PCMark prefix, and OpenCL for PCMark's ffmpeg (a native `OpenCL.dll` forwarding to the helper's Wine OpenCL build, which uses the host's OpenCL drivers, e.g. NVIDIA's). Limitation: Wine has no AAC encoder, so the transcoded file has no audio track.
+- PCMark 10 Video Editing under Proton: the Media Foundation transcode API (`MFCreateTranscodeProfile`, `MFCreateTranscodeTopology`) and a media-session-ready MPEG-4 sink in the helper's `mf.dll` wrapper, Wine's GStreamer MP4 source for the PCMark prefix, and OpenCL for PCMark's ffmpeg (a native `OpenCL.dll` forwarding to the helper's Wine OpenCL build, which uses the host's OpenCL drivers, e.g. NVIDIA's). Wine has no AAC encoder: `compat/aacenc` adds one (FFmpeg's native encoder). Limitation: with video, the audio is encoded but not written into the output file (Wine's MP4 sink can't mux both streams).
 
 ## [0.5.1] - 2026-11-30
 

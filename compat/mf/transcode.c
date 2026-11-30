@@ -22,6 +22,8 @@
 
 HRESULT WINAPI wine_MFCreateTopologyNode(MF_TOPOLOGY_TYPE type, IMFTopologyNode **node);
 HRESULT WINAPI wine_MFCreateTopology(IMFTopology **topology);
+HRESULT WINAPI wine_MFCreateSampleGrabberSinkActivate(IMFMediaType *type, IMFSampleGrabberSinkCallback *callback,
+        IMFActivate **activate);
 HRESULT WINAPI wine_MFCreateMPEG4MediaSink(IMFByteStream *stream, IMFMediaType *video,
         IMFMediaType *audio, IMFMediaSink **sink);
 HRESULT WINAPI MFCreateCollection(IMFCollection **collection);
@@ -743,27 +745,39 @@ static HRESULT STDMETHODCALLTYPE clock_start(IMFClockStateSink *iface, MFTIME ti
     return hr;
 }
 
-static LONGLONG sink_next_time, sink_last_time = -1, sink_last_duration = 333333;
+/* per stream sink: time stamp bookkeeping (audio and video are kept apart) */
+static struct { IMFStreamSink *stream; LONGLONG next, last, duration; LONG count; } sink_times[8];
 
 static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMFSample *sample)
 {
     LONGLONG time, duration;
     HRESULT hr;
+    UINT i, k = 0;
 
+    for (i = 0; i < ARRAYSIZE(sink_times); i++)
+        if (sink_times[i].stream == iface || !sink_times[i].stream) { k = i; break; }
+    if (sink_times[k].stream != iface)
+    {
+        sink_times[k].stream = iface;
+        sink_times[k].next = 0;
+        sink_times[k].last = -1;
+        sink_times[k].duration = 333333;
+        sink_times[k].count = 0;
+    }
     /* the H.264 encoder emits some frames without a time stamp; the muxer refuses them */
     if (sample)
     {
-        if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)) && duration > 0) sink_last_duration = duration;
-        else IMFSample_SetSampleDuration(sample, (duration = sink_last_duration));
+        if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)) && duration > 0) sink_times[k].duration = duration;
+        else IMFSample_SetSampleDuration(sample, (duration = sink_times[k].duration));
         /* ... and around the decoder's format change, frames with repeated times, which the
          * H.264 parser leaves without one: keep the times strictly increasing */
-        if (FAILED(IMFSample_GetSampleTime(sample, &time)) || time <= sink_last_time)
+        if (FAILED(IMFSample_GetSampleTime(sample, &time)) || time <= sink_times[k].last)
         {
-            if ((time = sink_next_time) <= sink_last_time) time = sink_last_time + duration;
+            if ((time = sink_times[k].next) <= sink_times[k].last) time = sink_times[k].last + duration;
             IMFSample_SetSampleTime(sample, time);
         }
-        sink_last_time = time;
-        sink_next_time = time + duration;
+        sink_times[k].last = time;
+        sink_times[k].next = time + duration;
     }
     hr = wine_process_sample(iface, sample);
 
@@ -842,8 +856,40 @@ static void hook_mpeg4_sink(IMFMediaSink *sink, IMFStreamSink *stream_sink)
     LOG("hooked MPEG-4 sink\n");
 }
 
+/* Wine's MPEG-4 sink pushes every stream into GStreamer's mp4mux from one thread, and sends
+ * end-of-stream only when finalizing; mp4mux holds one buffer per input and waits for all
+ * inputs, so with audio and video it blocks for good. With video present, the audio is still
+ * decoded and AAC-encoded (the same work as on Windows) but goes to a discarding sample
+ * grabber: the output file has video only. */
+static HRESULT STDMETHODCALLTYPE grab_QueryInterface(IMFSampleGrabberSinkCallback *iface, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_IMFSampleGrabberSinkCallback) || IsEqualIID(riid, &IID_IMFClockStateSink)
+            || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        return S_OK;
+    }
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE grab_AddRef(IMFSampleGrabberSinkCallback *iface) { return 2; }
+static ULONG STDMETHODCALLTYPE grab_Release(IMFSampleGrabberSinkCallback *iface) { return 1; }
+static HRESULT STDMETHODCALLTYPE grab_Start(IMFSampleGrabberSinkCallback *i, MFTIME t, LONGLONG o) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_Stop(IMFSampleGrabberSinkCallback *i, MFTIME t) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_Pause(IMFSampleGrabberSinkCallback *i, MFTIME t) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_Restart(IMFSampleGrabberSinkCallback *i, MFTIME t) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_SetRate(IMFSampleGrabberSinkCallback *i, MFTIME t, float r) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_SetClock(IMFSampleGrabberSinkCallback *i, IMFPresentationClock *c) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_Sample(IMFSampleGrabberSinkCallback *i, REFGUID major, DWORD flags,
+        LONGLONG time, LONGLONG duration, const BYTE *buffer, DWORD size) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE grab_Shutdown(IMFSampleGrabberSinkCallback *i) { return S_OK; }
+static IMFSampleGrabberSinkCallbackVtbl grab_vtbl = { grab_QueryInterface, grab_AddRef, grab_Release,
+    grab_Start, grab_Stop, grab_Pause, grab_Restart, grab_SetRate, grab_SetClock, grab_Sample, grab_Shutdown };
+static IMFSampleGrabberSinkCallback grab_callback = { &grab_vtbl };
+
+
 static HRESULT add_branch(IMFTopology *topology, IMFMediaSource *source, IMFPresentationDescriptor *pd,
-        IMFStreamDescriptor *sd, IMFTransform *encoder, IMFStreamSink *stream_sink)
+        IMFStreamDescriptor *sd, IMFTransform *encoder, IUnknown *stream_sink)
 {
     IMFTopologyNode *src = NULL, *enc = NULL, *out = NULL;
     HRESULT hr;
@@ -853,7 +899,7 @@ static HRESULT add_branch(IMFTopology *topology, IMFMediaSource *source, IMFPres
     IMFTopologyNode_SetUnknown(src, &MF_TOPONODE_PRESENTATION_DESCRIPTOR, (IUnknown *)pd);
     IMFTopologyNode_SetUnknown(src, &MF_TOPONODE_STREAM_DESCRIPTOR, (IUnknown *)sd);
     if (FAILED(hr = wine_MFCreateTopologyNode(MF_TOPOLOGY_OUTPUT_NODE, &out))) goto done;
-    IMFTopologyNode_SetObject(out, (IUnknown *)stream_sink);
+    IMFTopologyNode_SetObject(out, stream_sink);
     IMFTopology_AddNode(topology, src);
     IMFTopology_AddNode(topology, out);
     if (encoder)
@@ -979,7 +1025,7 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
     if (FAILED(hr = open_out_file(url, &file))) goto done;
     hr = MFCreateMFByteStreamOnStream(&file->IStream_iface, &stream);
     if (FAILED(hr)) goto done;
-    if (FAILED(hr = wine_MFCreateMPEG4MediaSink(stream, types[0], types[1], &sink))) goto done;
+    if (FAILED(hr = wine_MFCreateMPEG4MediaSink(stream, types[0], sds[0] ? NULL : types[1], &sink))) goto done;
     file->sink = sink;
     if (FAILED(hr = wine_MFCreateTopology(&topology))) goto done;
     for (i = 0; i < 2; i++)
@@ -987,9 +1033,21 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
         IMFStreamSink *stream_sink;
 
         if (!sds[i]) continue;
+        if (i == 1 && sds[0])
+        {
+            IMFActivate *grabber;
+
+            if (FAILED(hr = wine_MFCreateSampleGrabberSinkActivate(types[1], &grab_callback, &grabber))) goto done;
+            IMFActivate_SetUINT32(grabber, &MF_SAMPLEGRABBERSINK_IGNORE_CLOCK, TRUE);
+            hr = add_branch(topology, source, pd, sds[i], encoders[i], (IUnknown *)grabber);
+            IMFActivate_Release(grabber);
+            LOG("audio encoded, not muxed (video present)\n");
+            if (FAILED(hr)) goto done;
+            continue;
+        }
         if (FAILED(hr = IMFMediaSink_GetStreamSinkByIndex(sink, sink_index++, &stream_sink))) goto done;
         hook_mpeg4_sink(sink, stream_sink);
-        hr = add_branch(topology, source, pd, sds[i], encoders[i], stream_sink);
+        hr = add_branch(topology, source, pd, sds[i], encoders[i], (IUnknown *)stream_sink);
         IMFStreamSink_Release(stream_sink);
         if (FAILED(hr)) goto done;
     }
