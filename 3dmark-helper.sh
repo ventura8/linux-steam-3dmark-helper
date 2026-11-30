@@ -833,6 +833,13 @@ pcmark_video_fix() {
   local id=$1 pfx s32 wine_dir n extra ok_all=1
   pfx=$(app_prefix "$id") || return 0
   install_wrapper >/dev/null || true # the launch wrapper keeps these fixes applied
+  # Productivity: PCMark kills LibreOffice; Wine's COM service then keeps the dead server's
+  # class registration and every later start fails ("Failed to create LibreOffice
+  # ServiceManager"). A patched rpcss forgets registrations of exited servers, as Windows does.
+  pcmark_rpcss_fix "$pfx" || true # warns itself; independent of the wrappers below
+  # Productivity: inside Steam's runtime container LibreOffice's Skia/Vulkan renderer stalls
+  # (cold start > 30 s, each edit ~70 s); its classic renderer is fast. Only LibreOffice reads it.
+  set_env_line SAL_DISABLESKIA 1
   s32="$pfx/drive_c/windows/system32"
   wine_dir="$(proton_dir)/files/lib/wine/x86_64-windows"
   for n in "${MF_WRAPPERS[@]}"; do
@@ -876,13 +883,6 @@ pcmark_video_fix() {
       reg_set "$pfx/system.reg" "$k" "$v" dword:00000000
     done
   done
-  # Productivity: PCMark kills LibreOffice; Wine's COM service then keeps the dead server's
-  # class registration and every later start fails ("Failed to create LibreOffice
-  # ServiceManager"). A patched rpcss forgets registrations of exited servers, as Windows does.
-  pcmark_rpcss_fix "$pfx" || ok_all=0
-  # Productivity: inside Steam's runtime container LibreOffice's Skia/Vulkan renderer stalls
-  # (cold start > 30 s, each edit ~70 s); its classic renderer is fast. Only LibreOffice reads it.
-  set_env_line SAL_DISABLESKIA 1
   ((ok_all)) && ok "PCMark 10: Media Foundation, H.264 encoder and Chromium fixes installed"
   return 0
 }
