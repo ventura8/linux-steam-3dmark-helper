@@ -29,7 +29,7 @@ mkdir -p "$work"
 # --- FFmpeg's AAC encoder, static, for compat/aacenc (LGPL build: no --enable-gpl/nonfree) ---
 ff="$work/ffmpeg-$FFMPEG_VERSION"
 if [[ ! -f $work/ffmpeg-aac-mingw/lib/libavcodec.a ]]; then
-  curl -sSfL -o "$ff.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+  curl -sSfL --proto "=https" --proto-redir "=https" -o "$ff.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
   echo "$FFMPEG_SHA256  $ff.tar.xz" | sha256sum -c --quiet
   tar -C "$work" -xf "$ff.tar.xz"
   mkdir -p "$ff-build"
