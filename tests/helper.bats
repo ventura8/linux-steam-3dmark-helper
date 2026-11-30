@@ -185,7 +185,7 @@ print("ok")' "$ROOT/lib"
   [ "$output" = ok ]
 }
 
-@test "3DMark CPU-check patch: ifne becomes always taken, jar stays valid, idempotent" {
+@test "3DMark launcher patches: CPU check always passes, splash not shown, idempotent" {
   jar="$BATS_TEST_TMPDIR/choros.jar"
   python3 -I - "$jar" <<'PY'
 import sys, zipfile
@@ -193,6 +193,7 @@ cls = b"\xca\xfe\xba\xbe" + b"\x00" * 16 + b"\x15\x04\x9a\x00\x4a\xb2\x01\x02" +
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
     z.writestr("com/futuremark/choros/service/ProductStateServiceImpl.class", cls)
+    z.writestr("com/futuremark/choros/util/SplashScreen.class", b"\xca\xfe\xba\xbe" + b"\x00" * 8 + b"\x04\xb6\x00\x27\x00")
 PY
   run python3 -I "$ROOT/lib/chorospatch.py" --check <"$jar"
   [ "$status" -eq 3 ]
@@ -205,6 +206,8 @@ PY
   [ -z "$output" ]
   run python3 -I -c 'import sys, zipfile; d = zipfile.ZipFile(sys.argv[1]).read("com/futuremark/choros/service/ProductStateServiceImpl.class"); print(d[20:28].hex())' "$jar"
   [ "$output" = 04009a004ab20102 ]
+  run python3 -I -c 'import sys, zipfile; d = zipfile.ZipFile(sys.argv[1]).read("com/futuremark/choros/util/SplashScreen.class"); print(d[12:16].hex())' "$jar"
+  [ "$output" = 03b60027 ] # splash created but not shown
 }
 
 @test "launch wrapper leaves the SystemInfo scan setting alone by default" {
