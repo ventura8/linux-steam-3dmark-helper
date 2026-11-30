@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Give a Proton prefix its own Wine Mono with Process.CloseMainWindow() fixed.
 
-usage: monopatch.py WINE_MONO_DIR PREFIX_MONO_DIR
+usage: WINE_MONO_DIR=... PREFIX_MONO_DIR=... monopatch.py
 
 Wine Mono's Process.CloseMainWindow() is a stub: TerminateProcess(handle, -2). On Windows
 it posts WM_CLOSE and the program exits normally. PCMark 10's Web Browsing workload closes
@@ -76,14 +76,15 @@ def patch_libmono(data):
 
 
 def main(argv):
-    if len(argv) != 3:
+    wine_mono, prefix_mono = os.environ.get("WINE_MONO_DIR"), os.environ.get("PREFIX_MONO_DIR")
+    if argv[1:] or not wine_mono or not prefix_mono:
         print(__doc__, file=sys.stderr)
         return 2
     # Steam (deb, Snap or Flatpak) keeps Proton and its prefixes under the user's home;
     # accept only a Wine Mono folder and a prefix's Mono folder there
     home = os.path.realpath(os.path.expanduser("~"))
-    src = os.path.realpath(argv[1])
-    dst = os.path.join(os.path.realpath(os.path.dirname(argv[2].rstrip(os.sep))), "mono-2.0")
+    src = os.path.realpath(wine_mono)
+    dst = os.path.join(os.path.realpath(os.path.dirname(prefix_mono.rstrip(os.sep))), "mono-2.0")
     for path in (src, dst):
         if os.path.commonpath([home, path]) != home:
             print(f"not under {home}: {path}", file=sys.stderr)
@@ -91,7 +92,8 @@ def main(argv):
     if not os.path.basename(src).startswith("wine-mono-") or not dst.endswith(
         os.path.join("drive_c", "windows", "mono", "mono-2.0")
     ):
-        print("expected WINE_MONO_DIR wine-mono-* and PREFIX_MONO_DIR .../windows/mono/mono-2.0", file=sys.stderr)
+        print("expected WINE_MONO_DIR=.../wine-mono-*, PREFIX_MONO_DIR=.../windows/mono/mono-2.0",
+              file=sys.stderr)
         return 2
     marker = os.path.join(dst, ".source")
     if os.path.exists(marker):

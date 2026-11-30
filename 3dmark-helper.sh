@@ -863,7 +863,8 @@ pcmark_video_fix() {
   # Web Browsing: Wine Mono's Process.CloseMainWindow() kills with exit code -2
   local mono
   mono=$(find "$(proton_dir)/files/share/wine/mono" -maxdepth 1 -name 'wine-mono-*' -type d 2>/dev/null | sort -V | tail -1)
-  if [[ -n $mono ]] && python3 -I "$HERE/lib/monopatch.py" "$mono" "$pfx/drive_c/windows/mono/mono-2.0" >/dev/null; then
+  if [[ -n $mono ]] && WINE_MONO_DIR=$mono PREFIX_MONO_DIR=$pfx/drive_c/windows/mono/mono-2.0 \
+    python3 -I "$HERE/lib/monopatch.py" >/dev/null; then
     :
   else
     warn "could not prepare Wine Mono for PCMark 10 (Web Browsing will report exit code -2)"
