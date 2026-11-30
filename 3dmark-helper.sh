@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.4.1
+VERSION=0.5.0
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
