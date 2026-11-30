@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+### Fixed
+
+- PCMark 10 Writing: LibreOffice's Skia/Vulkan renderer stalls inside Steam's runtime container (cold start over Wine's 30 s COM limit, each edit about 70 s). The helper sets `SAL_DISABLESKIA=1`, so LibreOffice uses its classic renderer.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

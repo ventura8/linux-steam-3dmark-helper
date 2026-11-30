@@ -880,6 +880,9 @@ pcmark_video_fix() {
   # class registration and every later start fails ("Failed to create LibreOffice
   # ServiceManager"). A patched rpcss forgets registrations of exited servers, as Windows does.
   pcmark_rpcss_fix "$pfx" || ok_all=0
+  # Productivity: inside Steam's runtime container LibreOffice's Skia/Vulkan renderer stalls
+  # (cold start > 30 s, each edit ~70 s); its classic renderer is fast. Only LibreOffice reads it.
+  set_env_line SAL_DISABLESKIA 1
   ((ok_all)) && ok "PCMark 10: Media Foundation, H.264 encoder and Chromium fixes installed"
   return 0
 }
