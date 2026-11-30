@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.4.1
+VERSION=0.5.0
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -760,11 +760,16 @@ cmd_prefix() {
 #    AppContainer (Wine has none) instead of dying on a delay-load exception; Chromium
 #    policies turn its AppContainer sandboxes off, and a prefix-local Wine Mono with
 #    Process.CloseMainWindow() fixed (lib/monopatch.py) lets Chromium close with 0, not -2.
+#  cryptbase.dll (App Start-up): loaded with Firefox's mozglue.dll; on load it makes
+#    GetProcessMitigationPolicy report "no mitigations" instead of leaving Firefox's struct
+#    uninitialised (Wine stub), which made Firefox turn off native message processing.
+#  version.dll (Web Browsing): loaded by chrome.exe; adds --use-angle=vulkan to PCMark's
+#    Chromium (its default ANGLE-on-D3D11 path often never draws a frame under DXVK).
 # Wine's H.264 encoder (mfh264enc) also needs a GStreamer H.264 encoder; Proton ships none.
 # openh264enc built for GStreamer 1.22 (Proton's version) comes from Debian 12, pinned by
 # SHA-256; its libopenh264 dependency is pointed at the copy next to it ($ORIGIN).
 # Only PCMark 10's prefix gets the DLL overrides.
-MF_WRAPPERS=(mfplat mf userenv)
+MF_WRAPPERS=(mfplat mf userenv cryptbase version)
 GST_DEBS=(
   "https://deb.debian.org/debian/pool/main/g/gst-plugins-bad1.0/gstreamer1.0-plugins-bad_1.22.0-4+deb12u7_amd64.deb bc9b5680cd0625dee5dbd39641ce181f6a7937c1e7578692ca8c228e2b43251e"
   "https://deb.debian.org/debian/pool/main/o/openh264/libopenh264-7_2.3.1+dfsg-3+deb12u2_amd64.deb d453c4d81b7b3ff14663da75471250a4894543ae5ab5e902e225aca56aec56e8"
@@ -807,9 +812,27 @@ set_env_line() { # KEY VALUE
   echo "export $1=\"$2\"" >>"$envf"
 }
 
+# PCMark 10: install the helper's rpcss.exe (compat/wine/rpcss-dead-servers.patch) into the
+# prefix, only while Proton's own rpcss.exe is the build it was made from
+# (compat/wine/rpcss.base.sha256); the launch wrapper re-checks this at every start.
+pcmark_rpcss_fix() { # prefix
+  local pfx=$1 base
+  base="$(proton_dir)/files/lib/wine/x86_64-windows/rpcss.exe"
+  install -m644 "$HERE/compat/wine/rpcss.exe" "$STEAM_ROOT/3dmark-helper-rpcss.exe"
+  install -m644 "$HERE/compat/wine/rpcss.base.sha256" "$STEAM_ROOT/3dmark-helper-rpcss.base.sha256"
+  if [[ ! -f $base ]] || ! grep -q "^$(sha256sum "$base" | cut -d' ' -f1) " "$HERE/compat/wine/rpcss.base.sha256"; then
+    warn "this Proton's rpcss.exe is not the one the helper's COM fix was built for: PCMark 10 Productivity may fail (update linux-steam-3dmark-helper)"
+    return 1
+  fi
+  rm -f "$pfx/drive_c/windows/system32/rpcss.exe"
+  install -m644 "$STEAM_ROOT/3dmark-helper-rpcss.exe" "$pfx/drive_c/windows/system32/rpcss.exe"
+  reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' rpcss.exe native,builtin
+}
+
 pcmark_video_fix() {
   local id=$1 pfx s32 wine_dir n extra ok_all=1
   pfx=$(app_prefix "$id") || return 0
+  install_wrapper >/dev/null || true # the launch wrapper keeps these fixes applied
   s32="$pfx/drive_c/windows/system32"
   wine_dir="$(proton_dir)/files/lib/wine/x86_64-windows"
   for n in "${MF_WRAPPERS[@]}"; do
@@ -840,7 +863,8 @@ pcmark_video_fix() {
   # Web Browsing: Wine Mono's Process.CloseMainWindow() kills with exit code -2
   local mono
   mono=$(find "$(proton_dir)/files/share/wine/mono" -maxdepth 1 -name 'wine-mono-*' -type d 2>/dev/null | sort -V | tail -1)
-  if [[ -n $mono ]] && python3 -I "$HERE/lib/monopatch.py" "$mono" "$pfx/drive_c/windows/mono/mono-2.0" >/dev/null; then
+  if [[ -n $mono ]] && WINE_MONO_DIR=$mono PREFIX_MONO_DIR=$pfx/drive_c/windows/mono/mono-2.0 \
+    python3 -I "$HERE/lib/monopatch.py" >/dev/null; then
     :
   else
     warn "could not prepare Wine Mono for PCMark 10 (Web Browsing will report exit code -2)"
@@ -852,6 +876,10 @@ pcmark_video_fix() {
       reg_set "$pfx/system.reg" "$k" "$v" dword:00000000
     done
   done
+  # Productivity: PCMark kills LibreOffice; Wine's COM service then keeps the dead server's
+  # class registration and every later start fails ("Failed to create LibreOffice
+  # ServiceManager"). A patched rpcss forgets registrations of exited servers, as Windows does.
+  pcmark_rpcss_fix "$pfx" || ok_all=0
   ((ok_all)) && ok "PCMark 10: Media Foundation, H.264 encoder and Chromium fixes installed"
   return 0
 }

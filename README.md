@@ -97,7 +97,7 @@ NUC — Xubuntu 26.10 (XFCE, X11), Intel Core Ultra 7 255H / **Intel Arc 140T**,
 | 3DMark Port Royal | DXR | ✅ 787 | |
 | 3DMark Steel Nomad | DX12 | ❌ crash at start (vkd3d-proton 3.0) | ✅ **541** |
 | 3DMark 11 Performance | DX11 | | ✅ **P7820** (SystemInfo detects CPU/GPU) |
-| PCMark 10 | mixed | | ⏳ Video Conferencing and Web Browsing pass; App Start-up in progress (see below) |
+| PCMark 10 | mixed | | ⏳ Essentials passes; Productivity in progress (see below) |
 
 Laptop — Ubuntu 26.10 (GNOME, Wayland), Intel Core i9-11900H / **RTX 3080 Laptop GPU** (NVIDIA 615, PRIME offload), Snap Steam, Proton Experimental:
 
@@ -115,16 +115,17 @@ Speed Way, widely reported as broken under Proton, runs on NVIDIA with the curre
 
 Why Experimental is the default: in the current build (`experimental-11.0-20261123b`) the May 2026 "You need a DirectX 12 compatible GPU" regression ([Proton#4034](https://github.com/ValveSoftware/Proton/issues/4034)) is gone, Time Spy scores ~10 % higher and Steel Nomad runs. `PROTON_TOOL=proton_10` switches back.
 
-**PCMark 10** (work in progress): `install` (or `prefix pcmark10`) applies a set of PCMark-only fixes. They cover Media Foundation (H.264 encoding, tee nodes, statistics), Chromium's sandbox, and Wine Mono's `CloseMainWindow`; see [ARCHITECTURE.md](ARCHITECTURE.md#pcmark-10-under-proton). Status on the NUC (Proton Experimental), 2026-11-29:
+**PCMark 10** (work in progress): `install` (or `prefix pcmark10`) applies a set of PCMark-only fixes. They cover Media Foundation (H.264 encoding, tee nodes, statistics), Chromium's sandbox, and Wine Mono's `CloseMainWindow`; see [ARCHITECTURE.md](ARCHITECTURE.md#pcmark-10-under-proton). Status on the laptop (Proton Experimental), 2026-11-30:
 
 | Workload group | Status |
 |---|---|
 | Video Conferencing | ✅ passes (was: no H.264 encoder) |
 | Web Browsing | ✅ passes, all four batches (was: Chromium crash, exit code -2) |
-| App Start-up | ⏳ Firefox stops responding while AutoIt drives it; under investigation |
-| Writing, Spreadsheets, Photo / Video Editing, Rendering | not reached yet |
+| App Start-up | ✅ passes (was: Firefox hang, then LibreOffice "Failed to create ServiceManager") |
+| Writing | ❌ LibreOffice runs ~30× slower inside the benchmark than outside it; the first start misses Wine's 30 s COM limit |
+| Spreadsheets, Photo / Video Editing, Rendering | not reached yet |
 
-So a full PCMark 10 run does not produce a score yet.
+So Essentials passes but a full PCMark 10 run does not produce a score yet.
 
 Report yours: `./3dmark-helper.sh logs` and open an issue.
 

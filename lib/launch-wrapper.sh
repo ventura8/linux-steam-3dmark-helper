@@ -63,10 +63,26 @@ if [[ -n $w64 && -f $w64/wtsapi32_wine.dll && -f $h/3dmark-helper-wtsapi32.dll ]
     if [[ -L $dst ]] || ! cmp -s "$src" "$dst"; then rm -f "$dst" && install -m644 "$src" "$dst"; fi
   done
 fi
+# PCMark 10 Productivity: keep the helper's rpcss.exe (forgets COM servers that were killed)
+# while Proton's own rpcss.exe is the build it was made from; otherwise put Proton's back.
+h=$(dirname "$0")
+s32=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32}
+if [[ -n $s32 && -f $h/3dmark-helper-rpcss.exe && -f $h/3dmark-helper-rpcss.base.sha256 ]] &&
+  grep -q 'rpcss.exe"=' "$STEAM_COMPAT_DATA_PATH/pfx/user.reg" 2>/dev/null; then
+  for a in "$@"; do
+    w=${a%/proton}/files/lib/wine/x86_64-windows/rpcss.exe
+    [[ $a == */proton && -f $w ]] || continue
+    if grep -q "^$(sha256sum "$w" | cut -d' ' -f1) " "$h/3dmark-helper-rpcss.base.sha256"; then
+      cmp -s "$h/3dmark-helper-rpcss.exe" "$s32/rpcss.exe" || { rm -f "$s32/rpcss.exe" && install -m644 "$h/3dmark-helper-rpcss.exe" "$s32/rpcss.exe"; }
+    elif cmp -s "$h/3dmark-helper-rpcss.exe" "$s32/rpcss.exe"; then
+      rm -f "$s32/rpcss.exe" && ln -s "$w" "$s32/rpcss.exe"
+    fi
+  done
+fi
 # PCMark 10 Video Conferencing: keep the Media Foundation wrappers in place (Proton re-links
 # its own DLLs on prefix upgrades) and their copies of Proton's DLLs current.
 s32=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32}
-for n in mfplat mf userenv; do
+for n in mfplat mf userenv cryptbase version; do
   [[ -n $s32 && -f $s32/${n}_wine.dll && -f "$(dirname "$0")/3dmark-helper-$n.dll" ]] || continue
   for a in "$@"; do
     w=${a%/proton}/files/lib/wine/x86_64-windows/$n.dll
@@ -82,7 +98,7 @@ done
 # PCMark 10's prefix-local Wine Mono mirrors Proton's; drop it if Proton replaced that Wine
 # Mono (Wine then uses Proton's own; `3dmark-helper.sh prefix pcmark10` rebuilds it)
 m=${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/mono/mono-2.0}
-if [[ -n $m && -f $m/.source && ! -d $(cat "$m/.source") ]]; then rm -rf "$m"; fi
+if [[ -n $m && -f $m/.source && ! -d $(head -1 "$m/.source") ]]; then rm -rf "$m"; fi
 
 # shellcheck disable=SC2086
 ${GAMESCOPE:-} "$@" &

@@ -132,6 +132,8 @@ flowchart LR
 | "Failed to get average frame rate" | `IQualProp` statistics are stubs | `compat/mf`: frame rate from frames drawn, others 0 |
 | Web Browsing: Chromium exits `0xC06D007F` | no `userenv!DeriveAppContainerSidFromAppContainerName` (no AppContainers) | `compat/userenv`: report "not supported" |
 | Chromium's network service crashes | its sandbox needs an AppContainer | Chromium policies in the prefix: `NetworkServiceSandboxEnabled`, `AudioSandboxEnabled`, `RendererAppContainerEnabled` = 0 |
+| Web Browsing: a batch times out on a white Chromium window | ANGLE on Direct3D 11 (through DXVK) often never presents a frame, so `requestAnimationFrame` never fires | `compat/version` (loaded by chrome.exe) adds `--use-angle=vulkan` to PCMark's Chromium; Wine caches the command line, so `GetCommandLineW` is redirected |
+| App Start-up: AutoIt hangs moving Firefox's window | `GetProcessMitigationPolicy` is a stub returning success without writing; Firefox reads garbage, decides win32k is locked down and stops pumping window messages | `compat/cryptbase` (loaded with Firefox's mozglue) makes it report "no mitigations" |
 | "process exitcode -2" after every batch | Wine Mono's `Process.CloseMainWindow()` is a stub: `TerminateProcess(handle, -2)` | prefix-local Wine Mono (symlink mirror, `lib/monopatch.py`) whose `System.dll` exits with 0 there |
 | benchmark stuck on "Collecting System Info" | SystemInfo scan under Proton | launch wrapper writes scan-off settings (PCMark's file is empty) |
 

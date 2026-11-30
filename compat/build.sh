@@ -3,6 +3,8 @@
 #   compat/mfplat/mfplat.dll  forwards to mfplat_wine.dll (Proton's mfplat)
 #   compat/mf/mf.dll          forwards to mf_wine.dll     (Proton's mf)
 #   compat/userenv/userenv.dll forwards to userenv_wine.dll (Proton's userenv)
+#   compat/cryptbase/cryptbase.dll forwards to cryptbase_wine.dll (Proton's cryptbase)
+#   compat/version/version.dll forwards to version_wine.dll (Proton's version)
 #   compat/wtsapi32/wtsapi32.dll (32-bit) forwards to wtsapi32_wine.dll; gives UL SystemInfo the real SMBIOS table
 # The DLLs are committed so users need no cross compiler; CI rebuilds them from source.
 # exports.txt in each folder lists what is forwarded (regenerate with lib/peexports.py).
@@ -29,7 +31,7 @@ build() { # name, own exports, functions the wrapper imports from <name>_wine.dl
   } >"$b/${name}_wine.def"
   "$dlltool" -d "$b/${name}_wine.def" -l "$b/lib${name}_wine.a"
   "$cc" -O2 -shared -s -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup \
-    -o "$name/$name.dll" "$name"/*.c "$b/$name.def" "$b/lib${name}_wine.a" -luuid -lmfuuid -lole32
+    -o "$name/$name.dll" "$name"/*.c "$b/$name.def" "$b/lib${name}_wine.a" -luuid -lmfuuid -lole32 -lntdll
   sha256sum "$name/$name.dll"
 }
 
@@ -37,4 +39,6 @@ build mfplat "MFCreateVideoMediaTypeFromBitMapInfoHeaderEx MFCreateEventQueue" \
   "MFCreateVideoMediaTypeFromSubtype MFGetStrideForBitmapInfoHeader MFCalculateImageSize MFCreateEventQueue MFCreateMediaEvent"
 build mf "MFCreateTopoLoader MFGetService MFCreateMediaSession" "MFCreateTopoLoader MFCreateTopologyNode MFGetTopoNodeCurrentType MFGetService MFCreateMediaSession"
 build userenv "DeriveAppContainerSidFromAppContainerName" ""
+build cryptbase "" ""
+build version "" ""
 ARCH=i686 build wtsapi32 "" ""
