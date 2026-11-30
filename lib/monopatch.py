@@ -79,7 +79,20 @@ def main(argv):
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
-    src, dst = os.path.realpath(argv[1]), argv[2]
+    # Steam (deb, Snap or Flatpak) keeps Proton and its prefixes under the user's home;
+    # accept only a Wine Mono folder and a prefix's Mono folder there
+    home = os.path.realpath(os.path.expanduser("~"))
+    src = os.path.realpath(argv[1])
+    dst = os.path.join(os.path.realpath(os.path.dirname(argv[2].rstrip(os.sep))), "mono-2.0")
+    for path in (src, dst):
+        if os.path.commonpath([home, path]) != home:
+            print(f"not under {home}: {path}", file=sys.stderr)
+            return 2
+    if not os.path.basename(src).startswith("wine-mono-") or not dst.endswith(
+        os.path.join("drive_c", "windows", "mono", "mono-2.0")
+    ):
+        print("expected WINE_MONO_DIR wine-mono-* and PREFIX_MONO_DIR .../windows/mono/mono-2.0", file=sys.stderr)
+        return 2
     marker = os.path.join(dst, ".source")
     if os.path.exists(marker):
         with open(marker, encoding="utf-8") as f:
