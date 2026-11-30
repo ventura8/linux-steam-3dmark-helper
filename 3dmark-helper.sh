@@ -812,6 +812,23 @@ set_env_line() { # KEY VALUE
   echo "export $1=\"$2\"" >>"$envf"
 }
 
+# PCMark 10: install the helper's rpcss.exe (compat/wine/rpcss-dead-servers.patch) into the
+# prefix, only while Proton's own rpcss.exe is the build it was made from
+# (compat/wine/rpcss.base.sha256); the launch wrapper re-checks this at every start.
+pcmark_rpcss_fix() { # prefix
+  local pfx=$1 base
+  base="$(proton_dir)/files/lib/wine/x86_64-windows/rpcss.exe"
+  install -m644 "$HERE/compat/wine/rpcss.exe" "$STEAM_ROOT/3dmark-helper-rpcss.exe"
+  install -m644 "$HERE/compat/wine/rpcss.base.sha256" "$STEAM_ROOT/3dmark-helper-rpcss.base.sha256"
+  if [[ ! -f $base ]] || ! grep -q "^$(sha256sum "$base" | cut -d' ' -f1) " "$HERE/compat/wine/rpcss.base.sha256"; then
+    warn "this Proton's rpcss.exe is not the one the helper's COM fix was built for: PCMark 10 Productivity may fail (update linux-steam-3dmark-helper)"
+    return 1
+  fi
+  rm -f "$pfx/drive_c/windows/system32/rpcss.exe"
+  install -m644 "$STEAM_ROOT/3dmark-helper-rpcss.exe" "$pfx/drive_c/windows/system32/rpcss.exe"
+  reg_set "$pfx/user.reg" 'Software\Wine\DllOverrides' rpcss.exe native,builtin
+}
+
 pcmark_video_fix() {
   local id=$1 pfx s32 wine_dir n extra ok_all=1
   pfx=$(app_prefix "$id") || return 0
@@ -858,6 +875,10 @@ pcmark_video_fix() {
       reg_set "$pfx/system.reg" "$k" "$v" dword:00000000
     done
   done
+  # Productivity: PCMark kills LibreOffice; Wine's COM service then keeps the dead server's
+  # class registration and every later start fails ("Failed to create LibreOffice
+  # ServiceManager"). A patched rpcss forgets registrations of exited servers, as Windows does.
+  pcmark_rpcss_fix "$pfx" || ok_all=0
   ((ok_all)) && ok "PCMark 10: Media Foundation, H.264 encoder and Chromium fixes installed"
   return 0
 }

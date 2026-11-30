@@ -12,3 +12,17 @@
 - **Rebuild:** `scripts/build-thirdparty.sh`.
 - **License:** LGPL-2.1-or-later ([COPYING.LIB](COPYING.LIB)); the source is the Wine commit above
   plus the patch in this folder.
+
+# Wine rpcss (64-bit, patched) for PCMark 10
+
+- **What:** Wine's COM service, `rpcss.exe` (x86_64), from the same Wine commit with
+  [`rpcss-dead-servers.patch`](rpcss-dead-servers.patch) applied.
+- **Why:** PCMark 10 kills LibreOffice after each step. Wine's rpcss keeps a killed server's
+  class registration, so the next start of LibreOffice through COM fails ("Failed to create
+  LibreOffice ServiceManager"). Windows forgets the registrations of a process that exited; the
+  patch does the same: it remembers the registering process and drops its entries once it exited.
+- **Where it is used:** only in the PCMark 10 prefix, as `C:\windows\system32\rpcss.exe`, and
+  only while Proton's own `rpcss.exe` is the build listed in [`rpcss.base.sha256`](rpcss.base.sha256)
+  (the launch wrapper checks this at every start and otherwise puts Proton's back).
+- **Rebuild:** `scripts/build-thirdparty.sh`.
+- **License:** LGPL-2.1-or-later, as above.

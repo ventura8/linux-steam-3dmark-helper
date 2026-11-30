@@ -218,3 +218,19 @@ PY
   run cat "$d/app-settings.json"
   [ "$output" = '[{"SCAN_SYSTEM_INFO":true}]' ]
 }
+
+@test "launch wrapper keeps the patched rpcss only with the Proton build it was made for" {
+  s="$TMP/steam" pr="$TMP/proton" s32="$TMP/compat/pfx/drive_c/windows/system32"
+  mkdir -p "$s" "$pr/files/lib/wine/x86_64-windows" "$s32"
+  cp "$ROOT/lib/launch-wrapper.sh" "$s/launch.sh"
+  printf 'patched' >"$s/3dmark-helper-rpcss.exe"
+  printf 'proton-a' >"$pr/files/lib/wine/x86_64-windows/rpcss.exe"
+  echo "$(sha256sum <"$pr/files/lib/wine/x86_64-windows/rpcss.exe" | cut -d' ' -f1)  test" >"$s/3dmark-helper-rpcss.base.sha256"
+  printf '"rpcss.exe"="native,builtin"\n' >"$TMP/compat/pfx/user.reg"
+  ln -s "$pr/files/lib/wine/x86_64-windows/rpcss.exe" "$s32/rpcss.exe"
+  STEAM_COMPAT_DATA_PATH="$TMP/compat" bash "$s/launch.sh" "$pr/proton" 2>/dev/null || true
+  [ ! -L "$s32/rpcss.exe" ] && [ "$(cat "$s32/rpcss.exe")" = patched ]
+  printf 'proton-b' >"$pr/files/lib/wine/x86_64-windows/rpcss.exe" # Proton updated
+  STEAM_COMPAT_DATA_PATH="$TMP/compat" bash "$s/launch.sh" "$pr/proton" 2>/dev/null || true
+  [ -L "$s32/rpcss.exe" ] && [ "$(cat "$s32/rpcss.exe")" = proton-b ]
+}

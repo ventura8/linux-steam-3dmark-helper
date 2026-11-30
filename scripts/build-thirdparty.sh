@@ -3,6 +3,8 @@
 #   compat/wine/wbemprox.dll      32-bit Wine wbemprox (Proton Experimental's Wine) with
 #                                 compat/wine/wbemprox-physicalmemory.patch applied:
 #                                 Win32_PhysicalMemory lists the real SMBIOS memory devices
+#   compat/wine/rpcss.exe         64-bit Wine rpcss with compat/wine/rpcss-dead-servers.patch:
+#                                 COM forgets the registrations of killed servers (PCMark 10)
 #   compat/wine-nvml/nvml.dll     32-bit wine-nvml (PE side, Wine builtin)
 #   compat/wine-nvml/nvml.so      32-bit wine-nvml (unix side, calls libnvidia-ml.so.1)
 #
@@ -23,8 +25,9 @@ if [[ ! -d $src/.git ]]; then
   git clone -q --filter=blob:none -b experimental_11.0 "$WINE_REPO" "$src"
 fi
 git -C "$src" checkout -q "$WINE_COMMIT"
-git -C "$src" checkout -q -- dlls/wbemprox/builtin.c
+git -C "$src" checkout -q -- dlls/wbemprox/builtin.c programs/rpcss/rpcss_main.c
 git -C "$src" apply "$here/compat/wine/wbemprox-physicalmemory.patch"
+git -C "$src" apply "$here/compat/wine/rpcss-dead-servers.patch"
 if [[ ! -f $src/configure ]]; then
   (cd "$src" && tools/make_requests && tools/make_specfiles && autoreconf -fi)
   (cd "$src/dlls/winevulkan" && python3 ./make_vulkan -x vk.xml -X video.xml)
@@ -38,9 +41,11 @@ if [[ ! -f $obj/Makefile ]]; then
     --without-udev --without-capi --without-sdl --without-inotify --without-unwind \
     --without-gnutls --without-fontconfig --without-xinerama >configure.log)
 fi
-make -C "$obj" -j"$(nproc)" dlls/wbemprox/i386-windows/wbemprox.dll tools/wrc/wrc >/dev/null
-# loaded as a native DLL from the prefix (it has no unix part): drop Wine's builtin marker
-python3 -I - "$obj/dlls/wbemprox/i386-windows/wbemprox.dll" "$here/compat/wine/wbemprox.dll" <<'PY'
+make -C "$obj" -j"$(nproc)" dlls/wbemprox/i386-windows/wbemprox.dll \
+  programs/rpcss/x86_64-windows/rpcss.exe tools/wrc/wrc >/dev/null
+# loaded as native modules from the prefix (no unix part): drop Wine's builtin marker
+unmark() { # in, out
+  python3 -I - "$1" "$2" <<'PY'
 import sys
 d = bytearray(open(sys.argv[1], "rb").read())
 i = d.find(b"Wine builtin DLL")
@@ -48,6 +53,10 @@ if i >= 0:
     d[i:i + 16] = bytes(16)
 open(sys.argv[2], "wb").write(d)
 PY
+}
+unmark "$obj/dlls/wbemprox/i386-windows/wbemprox.dll" "$here/compat/wine/wbemprox.dll"
+x86_64-w64-mingw32-strip -o "$obj/rpcss-stripped.exe" "$obj/programs/rpcss/x86_64-windows/rpcss.exe"
+unmark "$obj/rpcss-stripped.exe" "$here/compat/wine/rpcss.exe"
 
 # --- wine-nvml, 32-bit ---
 nv="$work/wine-nvml"
@@ -65,4 +74,4 @@ L="$obj/dlls"
   "$L/winecrt0/i386-windows/libwinecrt0.a" "$L/ntdll/i386-windows/libntdll.a" \
   "$L/kernel32/i386-windows/libkernel32.a" "$L/ucrtbase/i386-windows/libucrtbase.a"
 strip "$here/compat/wine-nvml/nvml.so"
-sha256sum "$here/compat/wine/wbemprox.dll" "$here/compat/wine-nvml/nvml.dll" "$here/compat/wine-nvml/nvml.so"
+sha256sum "$here/compat/wine/wbemprox.dll" "$here/compat/wine/rpcss.exe" "$here/compat/wine-nvml/nvml.dll" "$here/compat/wine-nvml/nvml.so"
