@@ -251,3 +251,19 @@ PY
   [ ! -L "$s32/opencl.dll" ] && [ "$(cat "$s32/opencl.dll")" = wrapper ]
   [ -d "$pr/files/lib/wine/x86_64-unix/opencl-vendors" ]
 }
+
+@test "every prebuilt compat binary the helper installs is tracked in git" {
+  cd "$BATS_TEST_DIRNAME/.."
+  git rev-parse --git-dir >/dev/null 2>&1 || skip "not a git checkout"
+  local f n missing=()
+  while read -r f; do
+    if [[ $f == *'$n'* ]]; then
+      for n in mfplat mf userenv cryptbase version; do
+        git ls-files --error-unmatch "${f//\$n/$n}" >/dev/null 2>&1 || missing+=("${f//\$n/$n}")
+      done
+    else
+      git ls-files --error-unmatch "$f" >/dev/null 2>&1 || missing+=("$f")
+    fi
+  done < <(grep -o 'HERE/compat/[^ "]*\.\(so\|dll\|exe\)' 3dmark-helper.sh | sed 's|^HERE/||' | sort -u)
+  [ ${#missing[@]} -eq 0 ] || { printf 'untracked: %s\n' "${missing[@]}"; false; }
+}

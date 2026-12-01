@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-01
+
+### Fixed
+
+- v0.6.3 shipped without the queued MP4 muxer plugin (`compat/gst-mp4queue/libgsthelpermp4mux.so`, excluded by `.gitignore`), so Video Editing stayed video-only. A test now checks that every prebuilt binary the helper installs is in the repository.
+
 ## [0.6.3] - 2026-12-01
 
 ### Fixed
