@@ -1411,9 +1411,9 @@ cmd_logs() {
   local tmp
   tmp=$(mktemp -d)
   cmd_doctor >"$tmp/doctor.txt" 2>&1 || true
-  cp "$HOME"/steam-$APP_3DMARK.log "$HOME"/steam-$APP_3DMARK11.log "$tmp/" 2>/dev/null || true
   local id pfx
   for id in $APP_3DMARK $APP_3DMARK_DEMO $APP_3DMARK11 $APP_PCMARK10 $APP_PCMARK10_DEMO; do
+    [[ -f $HOME/steam-$id.log ]] && cp "$HOME/steam-$id.log" "$tmp/"
     pfx=$(app_prefix "$id") || continue
     find "$pfx/drive_c/users" \( -path '*3DMark*' -o -path '*PCMark*' \) \( -name '*.log' -o -name '*.txt' -o -name '*.xml' \) -size -5M -exec cp --parents {} "$tmp/" \; 2>/dev/null || true
   done
