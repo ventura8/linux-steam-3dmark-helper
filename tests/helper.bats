@@ -265,5 +265,8 @@ PY
       git ls-files --error-unmatch "$f" >/dev/null 2>&1 || missing+=("$f")
     fi
   done < <(grep -o 'HERE/compat/[^ "]*\.\(so\|dll\|exe\)' 3dmark-helper.sh | sed 's|^HERE/||' | sort -u)
-  [ ${#missing[@]} -eq 0 ] || { printf 'untracked: %s\n' "${missing[@]}"; false; }
+  [ ${#missing[@]} -eq 0 ] || {
+    printf 'untracked: %s\n' "${missing[@]}"
+    false
+  }
 }
