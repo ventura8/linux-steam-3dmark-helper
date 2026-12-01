@@ -1005,6 +1005,13 @@ pcmark_video_fix() {
     warn "PCMark 10 Video Conferencing wrappers not installed (update linux-steam-3dmark-helper)"
   fi
   install_gst_openh264 && set_env_line GST_PLUGIN_PATH_1_0 "$(gst_dir)"
+  # Video Editing: mp4mux with a queue per input, so audio and video both reach the file
+  # (compat/gst-mp4queue)
+  if mkdir -p "$(gst_dir)" && install -m644 "$HERE/compat/gst-mp4queue/libgsthelpermp4mux.so" "$(gst_dir)/"; then
+    set_env_line GST_PLUGIN_PATH_1_0 "$(gst_dir)"
+  else
+    warn "PCMark 10 Video Editing: queued MP4 muxer not installed; its videos will have no audio"
+  fi
   # Web Browsing: Wine Mono's Process.CloseMainWindow() kills with exit code -2
   local mono
   mono=$(find "$(proton_dir)/files/share/wine/mono" -maxdepth 1 -name 'wine-mono-*' -type d 2>/dev/null | sort -V | tail -1)

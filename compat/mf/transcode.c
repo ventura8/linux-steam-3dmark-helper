@@ -621,6 +621,8 @@ static HRESULT STDMETHODCALLTYPE fin_GetParameters(IMFAsyncCallback *iface, DWOR
     return E_NOTIMPL;
 }
 
+static void mux_forget(IMFMediaSink *sink);
+
 static HRESULT STDMETHODCALLTYPE fin_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
 {
     IMFFinalizableMediaSink *sink;
@@ -631,6 +633,7 @@ static HRESULT STDMETHODCALLTYPE fin_Invoke(IMFAsyncCallback *iface, IMFAsyncRes
     hr = wine_end_finalize(sink, result);
     LOG("finalized MPEG-4 sink at end of presentation: %08lx\n", hr);
     close_out_file((IMFMediaSink *)sink);
+    mux_forget((IMFMediaSink *)sink);
     for (i = 0; i < ARRAYSIZE(finals); i++)
         if (finals[i].sink == (IMFMediaSink *)sink)
         {
@@ -651,6 +654,8 @@ static HRESULT STDMETHODCALLTYPE fin_Invoke(IMFAsyncCallback *iface, IMFAsyncRes
 static IMFAsyncCallbackVtbl fin_vtbl = { fin_QueryInterface, fin_AddRef, fin_Release, fin_GetParameters, fin_Invoke };
 static IMFAsyncCallback fin_callback = { &fin_vtbl };
 
+static BOOL mux_defer_end(IMFStreamSink *stream, const PROPVARIANT *context);
+
 static HRESULT STDMETHODCALLTYPE stream_place_marker(IMFStreamSink *iface, MFSTREAMSINK_MARKER_TYPE type,
         const PROPVARIANT *value, const PROPVARIANT *context)
 {
@@ -659,6 +664,7 @@ static HRESULT STDMETHODCALLTYPE stream_place_marker(IMFStreamSink *iface, MFSTR
     DWORD streams = 0;
     UINT i;
 
+    if (type == MFSTREAMSINK_MARKER_ENDOFSEGMENT && mux_defer_end(iface, context)) return S_OK;
     if (type == MFSTREAMSINK_MARKER_ENDOFSEGMENT && SUCCEEDED(IMFStreamSink_GetMediaSink(iface, &sink)))
     {
         IMFMediaSink_GetStreamSinkCount(sink, &streams);
@@ -753,17 +759,324 @@ static HRESULT STDMETHODCALLTYPE clock_start(IMFClockStateSink *iface, MFTIME ti
     return hr;
 }
 
+
+/* Audio + video into one MPEG-4 file. Wine's sink pushes each sample into GStreamer's mp4mux
+ * on its work queue while holding the sink's lock. mp4mux's inputs hold one buffer each and
+ * it takes buffers only while every input holds one: a push into an input that still holds
+ * one blocks for good, as the other stream can't be pushed meanwhile. The helper's
+ * GStreamer plugin (compat/gst-mp4queue, helpermp4mux) puts a queue in front of each input.
+ * Here: Wine's sink handles samples on a multithreaded work queue, so two samples sent in a
+ * row can reach the muxer in either order; they go one at a time instead (the next once
+ * Wine let go of the previous one, which a tracker object stored in the sample sees), the
+ * earlier of the two streams first. Sending the next one runs on a work item of our own,
+ * outside the sink's locks. */
+#define MUX_HELD 64
+struct mux_stream
+{
+    IMFStreamSink *stream;
+    UINT held_count;
+    IMFSample *held[MUX_HELD];
+    BOOL ended, want;    /* end of segment; a sample request is owed */
+    BOOL end_sent;       /* the deferred end-of-segment marker went out */
+    PROPVARIANT end_context;
+};
+static struct mux
+{
+    IMFMediaSink *sink;
+    UINT count;
+    struct mux_stream st[2];
+    LONG busy;          /* a sample is with Wine's sink, not yet done */
+} muxes[8];
+static CRITICAL_SECTION mux_cs;
+static CRITICAL_SECTION_DEBUG mux_cs_debug = { 0, 0, &mux_cs, { &mux_cs_debug.ProcessLocksList, &mux_cs_debug.ProcessLocksList }, 0, 0, 0 };
+static CRITICAL_SECTION mux_cs = { &mux_cs_debug, -1, 0, 0, 0, 0 };
+
+/* a sample of our own: the H.264 encoder hands out one sample object for every frame,
+ * which it refills while Wine's sink (on its work queue) or this queue still has it */
+static HRESULT copy_sample(IMFSample *in, IMFSample **out)
+{
+    IMFMediaBuffer *src = NULL, *dst = NULL;
+    IMFSample *copy = NULL;
+    LONGLONG value;
+    DWORD length = 0, max;
+    BYTE *from, *to;
+    HRESULT hr;
+
+    if (FAILED(hr = MFCreateSample(&copy))) return hr;
+    if (FAILED(hr = IMFSample_CopyAllItems(in, (IMFAttributes *)copy))) goto done;
+    if (SUCCEEDED(IMFSample_GetSampleTime(in, &value))) IMFSample_SetSampleTime(copy, value);
+    if (SUCCEEDED(IMFSample_GetSampleDuration(in, &value))) IMFSample_SetSampleDuration(copy, value);
+    if (FAILED(hr = IMFSample_ConvertToContiguousBuffer(in, &src))) goto done;
+    IMFMediaBuffer_GetCurrentLength(src, &length);
+    if (FAILED(hr = MFCreateMemoryBuffer(length ? length : 1, &dst))) goto done;
+    if (FAILED(hr = IMFMediaBuffer_Lock(src, &from, &max, NULL))) goto done;
+    if (SUCCEEDED(hr = IMFMediaBuffer_Lock(dst, &to, &max, NULL)))
+    {
+        memcpy(to, from, length);
+        IMFMediaBuffer_Unlock(dst);
+        IMFMediaBuffer_SetCurrentLength(dst, length);
+    }
+    IMFMediaBuffer_Unlock(src);
+    if (SUCCEEDED(hr)) hr = IMFSample_AddBuffer(copy, dst);
+done:
+    if (src) IMFMediaBuffer_Release(src);
+    if (dst) IMFMediaBuffer_Release(dst);
+    if (SUCCEEDED(hr)) *out = copy;
+    else IMFSample_Release(copy);
+    return hr;
+}
+
+static HRESULT sink_push(IMFStreamSink *iface, IMFSample *sample)
+{
+    HRESULT hr = wine_process_sample(iface, sample);
+    UINT i;
+    /* Wine starts the sink on a work item: a sample that arrives just before that ran is
+     * refused; give it a moment instead of losing it (and with it the next request) */
+    for (i = 0; hr == MF_E_INVALIDREQUEST && i < 100; i++)
+    {
+        Sleep(10);
+        hr = wine_process_sample(iface, sample);
+    }
+    return hr;
+}
+
+static const GUID MUX_TRACKER = { 0x5d1c2e4a, 0x7b3f, 0x4e21, { 0x9a, 0x61, 0x3d, 0x2c, 0x8e, 0x4f, 0x10, 0x77 } };
+struct tracker { IUnknown IUnknown_iface; LONG ref; struct mux *mux; };
+
+static HRESULT STDMETHODCALLTYPE pump_QueryInterface(IMFAsyncCallback *iface, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_IMFAsyncCallback) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        return S_OK;
+    }
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE pump_AddRef(IMFAsyncCallback *iface) { return 2; }
+static ULONG STDMETHODCALLTYPE pump_Release(IMFAsyncCallback *iface) { return 1; }
+static HRESULT STDMETHODCALLTYPE pump_GetParameters(IMFAsyncCallback *iface, DWORD *flags, DWORD *queue) { return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE pump_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result);
+static IMFAsyncCallbackVtbl pump_vtbl = { pump_QueryInterface, pump_AddRef, pump_Release, pump_GetParameters, pump_Invoke };
+static IMFAsyncCallback pump_callback = { &pump_vtbl };
+
+static HRESULT STDMETHODCALLTYPE tracker_QueryInterface(IUnknown *iface, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_IUnknown))
+    {
+        IUnknown_AddRef(iface);
+        *obj = iface;
+        return S_OK;
+    }
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE tracker_AddRef(IUnknown *iface)
+{
+    return InterlockedIncrement(&CONTAINING_RECORD(iface, struct tracker, IUnknown_iface)->ref);
+}
+static ULONG STDMETHODCALLTYPE tracker_Release(IUnknown *iface)
+{
+    struct tracker *t = CONTAINING_RECORD(iface, struct tracker, IUnknown_iface);
+    ULONG ref = InterlockedDecrement(&t->ref);
+    if (!ref)
+    {
+        InterlockedExchange(&t->mux->busy, 0);
+        if (FAILED(MFPutWorkItem(MFASYNC_CALLBACK_QUEUE_STANDARD, &pump_callback, NULL)))
+            LOG("mux: can't schedule the next sample\n");
+        HeapFree(GetProcessHeap(), 0, t);
+    }
+    return ref;
+}
+static IUnknownVtbl tracker_vtbl = { tracker_QueryInterface, tracker_AddRef, tracker_Release };
+
+/* send the next sample (the earlier stream's), one at a time; TRUE when every stream ended
+ * and everything went in: then the end markers are due (mux_send_ends) */
+static BOOL mux_pump(struct mux *m)
+{
+    UINT i, best = ~0u, ended = 0;
+    LONGLONG time, best_time = 0;
+
+    if (!m->busy)
+    {
+        for (i = 0; i < m->count; i++)
+        {
+            if (!m->st[i].held_count) continue;
+            time = 0;
+            IMFSample_GetSampleTime(m->st[i].held[0], &time);
+            if (best == ~0u || time < best_time) { best = i; best_time = time; }
+        }
+        if (best != ~0u)
+        {
+            struct mux_stream *st = &m->st[best];
+            IMFSample *sample = st->held[0];
+            struct tracker *t;
+            HRESULT hr;
+
+            memmove(st->held, st->held + 1, --st->held_count * sizeof(*st->held));
+            if ((t = HeapAlloc(GetProcessHeap(), 0, sizeof(*t))))
+            {
+                t->IUnknown_iface.lpVtbl = &tracker_vtbl;
+                t->ref = 1;
+                t->mux = m;
+                if (SUCCEEDED(IMFSample_SetUnknown(sample, &MUX_TRACKER, &t->IUnknown_iface))) m->busy = 1;
+                IUnknown_Release(&t->IUnknown_iface);
+            }
+            if (FAILED(hr = sink_push(st->stream, sample))) LOG("mux: sample refused: %08lx\n", hr);
+            IMFSample_Release(sample); /* the tracker fires once Wine is done with it too */
+            /* no tracker (out of memory): nothing will call back, so ask for the next round now */
+            if (!m->busy && FAILED(MFPutWorkItem(MFASYNC_CALLBACK_QUEUE_STANDARD, &pump_callback, NULL)))
+                LOG("mux: can't schedule the next sample\n");
+        }
+    }
+    for (i = 0; i < m->count; i++)
+    {
+        ended += m->st[i].ended;
+        if (m->st[i].want && m->st[i].held_count < MUX_HELD / 2 && !m->st[i].ended)
+        {
+            m->st[i].want = FALSE;
+            IMFStreamSink_QueueEvent(m->st[i].stream, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
+        }
+    }
+    if (m->busy || ended < m->count) return FALSE;
+    for (i = 0; i < m->count; i++)
+        if (m->st[i].held_count) return FALSE;
+    for (i = 0; i < m->count; i++)
+        if (!m->st[i].end_sent) return TRUE;
+    return FALSE;
+}
+
+/* the deferred end-of-segment markers, through the usual path (finalizing the sink) */
+static void mux_send_ends(struct mux *m)
+{
+    IMFStreamSink *streams[2];
+    PROPVARIANT contexts[2];
+    UINT i, n = 0;
+
+    EnterCriticalSection(&mux_cs);
+    for (i = 0; i < m->count; i++)
+        if (!m->st[i].end_sent)
+        {
+            m->st[i].end_sent = TRUE;
+            streams[n] = m->st[i].stream;
+            contexts[n++] = m->st[i].end_context;
+            PropVariantInit(&m->st[i].end_context);
+        }
+    LeaveCriticalSection(&mux_cs);
+    for (i = 0; i < n; i++)
+    {
+        stream_place_marker(streams[i], MFSTREAMSINK_MARKER_ENDOFSEGMENT, NULL, &contexts[i]);
+        PropVariantClear(&contexts[i]);
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE pump_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
+{
+    struct mux *due[ARRAYSIZE(muxes)];
+    UINT i, n = 0;
+
+    EnterCriticalSection(&mux_cs);
+    for (i = 0; i < ARRAYSIZE(muxes); i++)
+        if (muxes[i].sink && mux_pump(&muxes[i])) due[n++] = &muxes[i];
+    LeaveCriticalSection(&mux_cs);
+    for (i = 0; i < n; i++) mux_send_ends(due[i]);
+    return S_OK;
+}
+
+/* the sink's mux state, set up on its first sample; NULL for a single stream */
+static struct mux *mux_get(IMFStreamSink *stream, UINT *index)
+{
+    IMFMediaSink *sink;
+    DWORD count = 0, i, j;
+    struct mux *m = NULL;
+
+    if (FAILED(IMFStreamSink_GetMediaSink(stream, &sink))) return NULL;
+    for (i = 0; i < ARRAYSIZE(muxes) && !m; i++)
+        if (muxes[i].sink == sink) m = &muxes[i];
+    if (!m && SUCCEEDED(IMFMediaSink_GetStreamSinkCount(sink, &count)) && count == 2)
+        for (i = 0; i < ARRAYSIZE(muxes) && !m; i++)
+            if (!muxes[i].sink)
+            {
+                m = &muxes[i];
+                memset(m, 0, sizeof(*m));
+                m->sink = sink;
+                m->count = 2;
+                for (j = 0; j < 2; j++)
+                    IMFMediaSink_GetStreamSinkByIndex(sink, j, &m->st[j].stream); /* reference kept */
+                LOG("mux: audio + video\n");
+            }
+    if (m) IMFMediaSink_AddRef(m->sink); /* kept with the state: sinks aren't reused */
+    IMFMediaSink_Release(sink);
+    if (!m) return NULL;
+    IMFMediaSink_Release(m->sink);
+    for (i = 0; i < m->count; i++)
+        if (m->st[i].stream == stream) { *index = i; return m; }
+    return NULL;
+}
+
+/* a muxed stream's end of segment waits until its held samples went in (mux_pump) */
+static BOOL mux_defer_end(IMFStreamSink *stream, const PROPVARIANT *context)
+{
+    struct mux *m;
+    BOOL defer = FALSE, due = FALSE;
+    UINT k;
+
+    EnterCriticalSection(&mux_cs);
+    if ((m = mux_get(stream, &k)) && !m->st[k].end_sent)
+    {
+        defer = TRUE;
+        m->st[k].ended = TRUE;
+        PropVariantClear(&m->st[k].end_context); /* a repeated end marker: the last one counts */
+        if (context) PropVariantCopy(&m->st[k].end_context, context);
+        due = mux_pump(m);
+    }
+    LeaveCriticalSection(&mux_cs);
+    if (due) mux_send_ends(m);
+    return defer;
+}
+
 /* per stream sink: time stamp bookkeeping (audio and video are kept apart) */
-static struct { IMFStreamSink *stream; LONGLONG next, last, duration; LONG count; } sink_times[8];
+static struct { IMFStreamSink *stream; LONGLONG next, last, duration; LONG count; } sink_times[32];
+static UINT sink_times_next; /* when all are taken: the oldest slot (each stream keeps its own) */
+
+/* a finalized sink: free its slots (mux state, time stamp history of its streams) */
+static void mux_forget(IMFMediaSink *sink)
+{
+    UINT i, j, k;
+
+    EnterCriticalSection(&mux_cs);
+    for (i = 0; i < ARRAYSIZE(muxes); i++)
+        if (muxes[i].sink == sink)
+        {
+            for (j = 0; j < muxes[i].count; j++)
+            {
+                struct mux_stream *st = &muxes[i].st[j];
+                while (st->held_count) IMFSample_Release(st->held[--st->held_count]);
+                PropVariantClear(&st->end_context);
+                for (k = 0; k < ARRAYSIZE(sink_times); k++)
+                    if (st->stream && sink_times[k].stream == st->stream) sink_times[k].stream = NULL;
+                if (st->stream) IMFStreamSink_Release(st->stream);
+            }
+            memset(&muxes[i], 0, sizeof(muxes[i]));
+        }
+    LeaveCriticalSection(&mux_cs);
+}
+
 
 static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMFSample *sample)
 {
     LONGLONG time, duration;
+    struct mux *m;
+    BOOL due = FALSE;
     HRESULT hr;
-    UINT i, k = 0;
+    UINT i, k;
 
-    for (i = 0; i < ARRAYSIZE(sink_times); i++)
-        if (sink_times[i].stream == iface || !sink_times[i].stream) { k = i; break; }
+    k = ARRAYSIZE(sink_times);
+    for (i = 0; i < ARRAYSIZE(sink_times) && k == ARRAYSIZE(sink_times); i++)
+        if (sink_times[i].stream == iface) k = i;
+    for (i = 0; i < ARRAYSIZE(sink_times) && k == ARRAYSIZE(sink_times); i++)
+        if (!sink_times[i].stream) k = i;
+    if (k == ARRAYSIZE(sink_times)) k = sink_times_next++ % ARRAYSIZE(sink_times);
     if (sink_times[k].stream != iface)
     {
         sink_times[k].stream = iface;
@@ -777,9 +1090,11 @@ static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMF
     {
         if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)) && duration > 0) sink_times[k].duration = duration;
         else IMFSample_SetSampleDuration(sample, (duration = sink_times[k].duration));
-        /* ... and around the decoder's format change, frames with repeated times, which the
-         * H.264 parser leaves without one: keep the times strictly increasing */
-        if (FAILED(IMFSample_GetSampleTime(sample, &time)) || time <= sink_times[k].last)
+        /* ... and around the decoder's format change, frames with repeated (or all but
+         * repeated: 208.3332 then 208.3333 ms) times, which the H.264 parser leaves without
+         * one: keep the times increasing by at least a quarter frame */
+        if (FAILED(IMFSample_GetSampleTime(sample, &time)) || time <= sink_times[k].last
+                || (sink_times[k].last >= 0 && time - sink_times[k].last < duration / 4))
         {
             if ((time = sink_times[k].next) <= sink_times[k].last) time = sink_times[k].last + duration;
             IMFSample_SetSampleTime(sample, time);
@@ -787,14 +1102,24 @@ static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMF
         sink_times[k].last = time;
         sink_times[k].next = time + duration;
     }
-    hr = wine_process_sample(iface, sample);
-    /* Wine starts the sink on a work item: a sample that arrives just before that ran is
-     * refused; give it a moment instead of losing it (and with it the next request) */
-    for (i = 0; hr == MF_E_INVALIDREQUEST && i < 100; i++)
+    EnterCriticalSection(&mux_cs);
+    if (sample && (m = mux_get(iface, &i)))
     {
-        Sleep(10);
-        hr = wine_process_sample(iface, sample);
+        IMFSample *copy;
+        hr = MF_E_NOTACCEPTING;
+        if (m->st[i].held_count < MUX_HELD && SUCCEEDED(hr = copy_sample(sample, &copy)))
+        {
+            m->st[i].held[m->st[i].held_count++] = copy;
+            m->st[i].want = TRUE;
+            due = mux_pump(m);
+            hr = S_OK;
+        }
+        LeaveCriticalSection(&mux_cs);
+        if (due) mux_send_ends(m);
+        return hr;
     }
+    LeaveCriticalSection(&mux_cs);
+    hr = sink_push(iface, sample);
 
     if (SUCCEEDED(hr)) IMFStreamSink_QueueEvent(iface, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
     return hr;
@@ -876,6 +1201,23 @@ static void hook_mpeg4_sink(IMFMediaSink *sink, IMFStreamSink *stream_sink)
  * inputs, so with audio and video it blocks for good. With video present, the audio is still
  * decoded and AAC-encoded (the same work as on Windows) but goes to a discarding sample
  * grabber: the output file has video only. */
+/* audio goes into the file only with the helper's queued mp4mux (compat/gst-mp4queue) on
+ * GStreamer's plugin path (Wine's Z: drive is the host's /) */
+static BOOL audio_mux_ok(void)
+{
+    char path[MAX_PATH], file[MAX_PATH + 40], *p;
+    DWORD n = GetEnvironmentVariableA("GST_PLUGIN_PATH_1_0", path, sizeof(path));
+
+    if (!n || n >= sizeof(path)) return FALSE;
+    for (p = strtok(path, ":"); p; p = strtok(NULL, ":"))
+    {
+        if (*p != '/') continue;
+        wsprintfA(file, "Z:%s/libgsthelpermp4mux.so", p);
+        if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES) return TRUE;
+    }
+    return FALSE;
+}
+
 static HRESULT STDMETHODCALLTYPE grab_QueryInterface(IMFSampleGrabberSinkCallback *iface, REFIID riid, void **obj)
 {
     if (IsEqualIID(riid, &IID_IMFSampleGrabberSinkCallback) || IsEqualIID(riid, &IID_IMFClockStateSink)
@@ -947,6 +1289,7 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
     IMFTopology *topology = NULL;
     UINT32 mode = MF_TRANSCODE_TOPOLOGYMODE_SOFTWARE_ONLY;
     DWORD count = 0, i, sink_index = 0;
+    BOOL mux_audio = TRUE;
     HRESULT hr;
 
     LOG("MFCreateTranscodeTopology %p %ls\n", source, url ? url : L"-");
@@ -1048,10 +1391,13 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
             }
         }
     }
+    if (sds[0] && sds[1] && !(mux_audio = audio_mux_ok()))
+        LOG("helpermp4mux not on GST_PLUGIN_PATH_1_0: audio encoded, not muxed\n");
     if (FAILED(hr = open_out_file(url, &file))) goto done;
     hr = MFCreateMFByteStreamOnStream(&file->IStream_iface, &stream);
     if (FAILED(hr)) goto done;
-    if (FAILED(hr = wine_MFCreateMPEG4MediaSink(stream, types[0], sds[0] ? NULL : types[1], &sink))) goto done;
+    if (FAILED(hr = wine_MFCreateMPEG4MediaSink(stream, types[0],
+            sds[0] && !mux_audio ? NULL : types[1], &sink))) goto done;
     file->sink = sink;
     if (FAILED(hr = wine_MFCreateTopology(&topology))) goto done;
     for (i = 0; i < 2; i++)
@@ -1059,7 +1405,7 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
         IMFStreamSink *stream_sink;
 
         if (!sds[i]) continue;
-        if (i == 1 && sds[0])
+        if (i == 1 && sds[0] && !mux_audio)
         {
             IMFActivate *grabber;
 
@@ -1067,7 +1413,7 @@ HRESULT WINAPI MFCreateTranscodeTopology(IMFMediaSource *source, LPCWSTR url, IM
             IMFActivate_SetUINT32(grabber, &MF_SAMPLEGRABBERSINK_IGNORE_CLOCK, TRUE);
             hr = add_branch(topology, source, pd, sds[i], encoders[i], (IUnknown *)grabber);
             IMFActivate_Release(grabber);
-            LOG("audio encoded, not muxed (video present)\n");
+            LOG("audio encoded, not muxed (no helpermp4mux)\n");
             if (FAILED(hr)) goto done;
             continue;
         }
