@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-01
+
 ### Fixed
 
 - PCMark 10 Video Editing on Intel and AMD GPUs: `deps` installs the GPU's OpenCL driver (`intel-opencl-icd`, `mesa-opencl-icd`, `libnvidia-compute-<ver>`), and the helper's Wine OpenCL loads drivers given by host path, plus Intel's kernel compiler, inside Steam's container. `doctor` reports the OpenCL drivers.
