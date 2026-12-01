@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+### Fixed
+
+- PCMark 10 Video Editing: the output's video track now lasts as long as the clip (10.25 s, was 8.2 s against 10.3 s of audio). The H.264 parser numbered frames at the encoder type's 30 fps while PCMark's clips have a variable 25-30 fps; `helpermp4mux` now gives video its presentation times as decode times (Wine's encoder emits no B-frames).
+- `compat/gst-mp4queue/build.sh` is executable.
+
 ## [0.6.4] - 2026-12-01
 
 ### Fixed
