@@ -11,9 +11,16 @@
   filters run on the GPU, as on Windows.
 - **Drivers:** inside Steam's runtime container the OpenCL loader has no vendor list and Wine
   processes don't inherit `OCL_ICD_VENDORS`. `vendors.c` points it at `opencl-vendors/` next
-  to the library, where the helper copies the host's `/etc/OpenCL/vendors/*.icd`. A driver is
-  usable only if the container provides it (NVIDIA's is); otherwise OpenCL reports no device
-  and PCMark uses its CPU paths.
+  to the library, where the helper copies the host's `/etc/OpenCL/vendors/*.icd`.
+  - NVIDIA's driver is named by soname, and the container imports it.
+  - A driver given by absolute path (Intel's `libigdrcl.so`) is mapped to `/run/host`, using
+    mapped copies of the vendor files in a temporary folder.
+  - Intel's driver loads its kernel compiler (`libigc.so.2`, `libigdfcl.so.2`) by name, which
+    the container can't resolve. The helper lists those host libraries and their dependencies
+    in `opencl-vendors/preload`, and `vendors.c` loads them first: the container's copy of a
+    library when it has one, else the host's.
+  - `deps` installs the GPU's OpenCL driver: `intel-opencl-icd`, `mesa-opencl-icd` (AMD), or
+    `libnvidia-compute-<ver>`.
 - **Rebuild:** `scripts/build-thirdparty.sh`.
 - **License:** LGPL-2.1-or-later ([../wine/COPYING.LIB](../wine/COPYING.LIB)); source: the Wine commit
   plus `vendors.c`.
