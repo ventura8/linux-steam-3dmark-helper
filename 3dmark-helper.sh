@@ -313,7 +313,7 @@ cmd_doctor() {
   fi
   # PCMark 10 Video Editing needs an OpenCL driver for the GPU
   local icds
-  icds=$(find /etc/OpenCL/vendors -maxdepth 1 -name '*.icd' -printf '%f ' 2>/dev/null)
+  icds=$(find /etc/OpenCL/vendors -maxdepth 1 -name '*.icd' -printf '%f ' 2>/dev/null || true)
   [[ -n $icds ]] && ok "OpenCL drivers: $icds" || warn "no OpenCL driver: PCMark 10 Video Editing fails (run: $0 deps)"
   command -v vulkaninfo &>/dev/null && { vulkaninfo --summary 2>/dev/null | grep -E 'deviceName' | sed 's/^ */  /' || true; } || warn "vulkan-tools not installed"
   command -v tesseract &>/dev/null && ok "tesseract (automatic CD keys)" || warn "tesseract-ocr missing: CD keys need one click (run: $0 deps)"
@@ -405,7 +405,11 @@ cmd_deps() {
     done <<<"$fix"
   done
   if ((${#extra[@]})); then confirm "Apply version alignment: ${extra[*]}?" || return 1; fi
-  sudo apt-get install -y --allow-downgrades "${pkgs[@]}" "${extra[@]}"
+  sudo apt-get install -y --allow-downgrades "${pkgs[@]}" "${extra[@]}" || return 1
+  # new OpenCL drivers: refresh the vendor list the launch wrapper copies into Proton
+  if detect_steam && [[ -d $STEAM_ROOT/3dmark-helper-opencl-vendors ]]; then
+    opencl_vendors_prepare || warn "OpenCL vendor list not refreshed"
+  fi
 }
 
 cmd_install_steam() {
@@ -916,7 +920,7 @@ opencl_install_proton() { # proton lib/wine dir
   local lib=$1 icd
   install -m644 "$STEAM_ROOT/3dmark-helper-opencl_wine.dll" "$lib/x86_64-windows/opencl_wine.dll" || return 1
   install -m644 "$STEAM_ROOT/3dmark-helper-opencl.so" "$lib/x86_64-unix/opencl.so" || return 1
-  opencl_vendors_prepare
+  opencl_vendors_prepare || return 1
   rm -rf "$lib/x86_64-unix/opencl-vendors"
   mkdir -p "$lib/x86_64-unix/opencl-vendors"
   for icd in "$STEAM_ROOT/3dmark-helper-opencl-vendors"/*; do
@@ -932,6 +936,7 @@ opencl_install_proton() { # proton lib/wine dir
 opencl_vendors_prepare() {
   local dir=$STEAM_ROOT/3dmark-helper-opencl-vendors icd lib name path
   local -a libs=()
+  [[ -n $STEAM_ROOT ]] || return 1
   rm -rf "$dir" && mkdir -p "$dir" || return 1
   for icd in /etc/OpenCL/vendors/*.icd; do
     [[ -f $icd ]] || continue
