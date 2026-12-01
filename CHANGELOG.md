@@ -4,9 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-01
+
 ### Added
 
 - Free editions: without a paid 3DMark or PCMark 10, `install` sets up the free Steam demos (3DMark Demo 231350, PCMark 10 Demo 524410) with the same fixes; `DEMO="3dmark pcmark10"` forces them. Apps resolve to the edition that is installed or owned. 3DMark 11, no longer sold on Steam, points to UL's free download.
+
+### Fixed
+
+- `logs` collects every app's Proton log (`~/steam-<appid>.log`), demos included.
 
 ## [0.6.0] - 2026-11-30
 
