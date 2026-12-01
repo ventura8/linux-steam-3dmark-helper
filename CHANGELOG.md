@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ### Fixed
 
-- PCMark 10 Video Editing: the output videos now have their audio track. `compat/gst-mp4queue` adds `helpermp4mux` (mp4mux with a queue per input), so Wine's MPEG-4 sink no longer blocks with audio and video; `compat/mf` copies samples and passes them on one at a time, and treats near-duplicate video times as repeats (a cause of "Buffer has no PTS").
+- PCMark 10 Video Editing: the output videos now have their audio track, when the helper's queued MP4 muxer is installed (`prefix pcmark10`; without it, video only as before). `compat/gst-mp4queue` adds `helpermp4mux` (mp4mux with a queue per input), so Wine's MPEG-4 sink no longer blocks with audio and video; `compat/mf` copies samples and passes them on one at a time, and treats near-duplicate video times as repeats (a cause of "Buffer has no PTS"); its timestamp bookkeeping no longer runs out of slots after four transcodes.
 
 ## [0.6.2] - 2026-12-01
 

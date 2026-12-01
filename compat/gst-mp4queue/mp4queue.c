@@ -29,11 +29,11 @@ static GstStaticPadTemplate video_template = GST_STATIC_PAD_TEMPLATE("video_%u",
         GST_STATIC_CAPS("video/x-h264, stream-format = (string) avc, alignment = (string) au; "
                         "video/x-h265, stream-format = (string) { hvc1, hev1 }, alignment = (string) au; "
                         "video/mpeg, mpegversion = (int) 4, systemstream = (boolean) false; "
-                        "video/x-vp9; video/x-av1; image/jpeg"));
+                        "video/x-vp9; video/x-av1"));
 static GstStaticPadTemplate audio_template = GST_STATIC_PAD_TEMPLATE("audio_%u", GST_PAD_SINK, GST_PAD_REQUEST,
         GST_STATIC_CAPS("audio/mpeg, mpegversion = (int) 4, stream-format = (string) raw; "
                         "audio/mpeg, mpegversion = (int) 1, layer = (int) [ 1, 3 ]; "
-                        "audio/x-ac3; audio/x-eac3; audio/x-opus; audio/x-alac; audio/x-flac"));
+                        "audio/x-ac3; audio/x-opus; audio/x-alac"));
 
 /* Around a decoder format change Wine's H.264 path can hand mp4mux a buffer without a
  * presentation time ("Buffer has no PTS"), which stops the whole file. Give it one: the
@@ -43,7 +43,17 @@ typedef struct { GstClockTime next; } PtsState;
 static GstPadProbeReturn fix_pts(GstPad *pad, GstPadProbeInfo *info, gpointer data)
 {
     PtsState *state = data;
-    GstBuffer *buf = GST_PAD_PROBE_INFO_BUFFER(info);
+    GstBuffer *buf;
+
+    if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM)
+    {
+        /* a new timeline: the previous buffer's time means nothing for it */
+        GstEventType type = GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info));
+        if (type == GST_EVENT_SEGMENT || type == GST_EVENT_FLUSH_STOP || type == GST_EVENT_STREAM_START)
+            state->next = GST_CLOCK_TIME_NONE;
+        return GST_PAD_PROBE_OK;
+    }
+    buf = GST_PAD_PROBE_INFO_BUFFER(info);
 
     if (!GST_BUFFER_PTS_IS_VALID(buf))
     {
@@ -67,6 +77,9 @@ static GstPad *request_new_pad(GstElement *element, GstPadTemplate *templ, const
     GstPadTemplate *mux_templ;
     GstPad *mux_pad, *queue_src, *queue_sink, *ghost;
     GstElement *queue;
+    PtsState *state;
+
+    if (!self->mux) return NULL; /* no mp4mux in this GStreamer */
 
     if (!(mux_templ = gst_element_class_get_pad_template(GST_ELEMENT_GET_CLASS(self->mux),
             GST_PAD_TEMPLATE_NAME_TEMPLATE(templ))))
@@ -79,7 +92,9 @@ static GstPad *request_new_pad(GstElement *element, GstPadTemplate *templ, const
         gst_object_unref(mux_pad);
         return NULL;
     }
-    /* unbounded: one stream may run ahead by one of mp4mux's chunks (250 ms) */
+    /* unbounded: a limit would block Wine's single pushing thread again (the case this
+     * plugin exists for). One stream runs ahead by at most one of mp4mux's chunks (250 ms),
+     * and the helper's mf.dll holds at most 64 samples per stream */
     g_object_set(queue, "max-size-buffers", 0u, "max-size-bytes", 0u, "max-size-time", (guint64)0, NULL);
     gst_bin_add(GST_BIN(self), queue);
     queue_src = gst_element_get_static_pad(queue, "src");
@@ -88,23 +103,41 @@ static GstPad *request_new_pad(GstElement *element, GstPadTemplate *templ, const
     gst_element_sync_state_with_parent(queue);
 
     queue_sink = gst_element_get_static_pad(queue, "sink");
-    {
-        PtsState *state = g_new0(PtsState, 1);
-        state->next = GST_CLOCK_TIME_NONE;
-        gst_pad_add_probe(queue_sink, GST_PAD_PROBE_TYPE_BUFFER, fix_pts, state, g_free);
-    }
+    state = g_new0(PtsState, 1);
+    state->next = GST_CLOCK_TIME_NONE;
+    gst_pad_add_probe(queue_sink, GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, fix_pts, state, g_free);
     ghost = gst_ghost_pad_new_from_template(GST_PAD_NAME(mux_pad), queue_sink, templ);
     gst_object_unref(queue_sink);
-    gst_object_unref(mux_pad);
     if (GST_STATE(element) > GST_STATE_NULL) gst_pad_set_active(ghost, TRUE);
+    /* what release_pad takes down with it */
+    g_object_set_data_full(G_OBJECT(ghost), "helper-queue", gst_object_ref(queue), gst_object_unref);
+    g_object_set_data_full(G_OBJECT(ghost), "helper-mux-pad", gst_object_ref(mux_pad), gst_object_unref);
+    gst_object_unref(mux_pad);
     gst_element_add_pad(element, ghost);
     return ghost;
 }
 
 static void release_pad(GstElement *element, GstPad *pad)
 {
+    HelperMp4Mux *self = (HelperMp4Mux *)element;
+    GstElement *queue = g_object_get_data(G_OBJECT(pad), "helper-queue");
+    GstPad *mux_pad = g_object_get_data(G_OBJECT(pad), "helper-mux-pad");
+
+    if (queue) gst_object_ref(queue);
+    if (mux_pad) gst_object_ref(mux_pad);
     gst_pad_set_active(pad, FALSE);
     gst_element_remove_pad(element, pad);
+    if (queue)
+    {
+        gst_element_set_state(queue, GST_STATE_NULL);
+        gst_bin_remove(GST_BIN(self), queue);
+        gst_object_unref(queue);
+    }
+    if (mux_pad)
+    {
+        if (self->mux) gst_element_release_request_pad(self->mux, mux_pad);
+        gst_object_unref(mux_pad);
+    }
 }
 
 static void helper_mp4mux_init(HelperMp4Mux *self)

@@ -621,6 +621,8 @@ static HRESULT STDMETHODCALLTYPE fin_GetParameters(IMFAsyncCallback *iface, DWOR
     return E_NOTIMPL;
 }
 
+static void mux_forget(IMFMediaSink *sink);
+
 static HRESULT STDMETHODCALLTYPE fin_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
 {
     IMFFinalizableMediaSink *sink;
@@ -631,6 +633,7 @@ static HRESULT STDMETHODCALLTYPE fin_Invoke(IMFAsyncCallback *iface, IMFAsyncRes
     hr = wine_end_finalize(sink, result);
     LOG("finalized MPEG-4 sink at end of presentation: %08lx\n", hr);
     close_out_file((IMFMediaSink *)sink);
+    mux_forget((IMFMediaSink *)sink);
     for (i = 0; i < ARRAYSIZE(finals); i++)
         if (finals[i].sink == (IMFMediaSink *)sink)
         {
@@ -879,7 +882,8 @@ static ULONG STDMETHODCALLTYPE tracker_Release(IUnknown *iface)
     if (!ref)
     {
         InterlockedExchange(&t->mux->busy, 0);
-        MFPutWorkItem(MFASYNC_CALLBACK_QUEUE_STANDARD, &pump_callback, NULL);
+        if (FAILED(MFPutWorkItem(MFASYNC_CALLBACK_QUEUE_STANDARD, &pump_callback, NULL)))
+            LOG("mux: can't schedule the next sample\n");
         HeapFree(GetProcessHeap(), 0, t);
     }
     return ref;
@@ -920,6 +924,9 @@ static BOOL mux_pump(struct mux *m)
             }
             if (FAILED(hr = sink_push(st->stream, sample))) LOG("mux: sample refused: %08lx\n", hr);
             IMFSample_Release(sample); /* the tracker fires once Wine is done with it too */
+            /* no tracker (out of memory): nothing will call back, so ask for the next round now */
+            if (!m->busy && FAILED(MFPutWorkItem(MFASYNC_CALLBACK_QUEUE_STANDARD, &pump_callback, NULL)))
+                LOG("mux: can't schedule the next sample\n");
         }
     }
     for (i = 0; i < m->count; i++)
@@ -1019,7 +1026,7 @@ static BOOL mux_defer_end(IMFStreamSink *stream, const PROPVARIANT *context)
     {
         defer = TRUE;
         m->st[k].ended = TRUE;
-        PropVariantInit(&m->st[k].end_context);
+        PropVariantClear(&m->st[k].end_context); /* a repeated end marker: the last one counts */
         if (context) PropVariantCopy(&m->st[k].end_context, context);
         due = mux_pump(m);
     }
@@ -1029,7 +1036,32 @@ static BOOL mux_defer_end(IMFStreamSink *stream, const PROPVARIANT *context)
 }
 
 /* per stream sink: time stamp bookkeeping (audio and video are kept apart) */
-static struct { IMFStreamSink *stream; LONGLONG next, last, duration; LONG count; } sink_times[8];
+static struct { IMFStreamSink *stream; LONGLONG next, last, duration; LONG count; } sink_times[32];
+static UINT sink_times_next; /* when all are taken: the oldest slot (each stream keeps its own) */
+
+/* a finalized sink: free its slots (mux state, time stamp history of its streams) */
+static void mux_forget(IMFMediaSink *sink)
+{
+    UINT i, j, k;
+
+    EnterCriticalSection(&mux_cs);
+    for (i = 0; i < ARRAYSIZE(muxes); i++)
+        if (muxes[i].sink == sink)
+        {
+            for (j = 0; j < muxes[i].count; j++)
+            {
+                struct mux_stream *st = &muxes[i].st[j];
+                while (st->held_count) IMFSample_Release(st->held[--st->held_count]);
+                PropVariantClear(&st->end_context);
+                for (k = 0; k < ARRAYSIZE(sink_times); k++)
+                    if (st->stream && sink_times[k].stream == st->stream) sink_times[k].stream = NULL;
+                if (st->stream) IMFStreamSink_Release(st->stream);
+            }
+            memset(&muxes[i], 0, sizeof(muxes[i]));
+        }
+    LeaveCriticalSection(&mux_cs);
+}
+
 
 static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMFSample *sample)
 {
@@ -1037,10 +1069,14 @@ static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMF
     struct mux *m;
     BOOL due = FALSE;
     HRESULT hr;
-    UINT i, k = 0;
+    UINT i, k;
 
-    for (i = 0; i < ARRAYSIZE(sink_times); i++)
-        if (sink_times[i].stream == iface || !sink_times[i].stream) { k = i; break; }
+    k = ARRAYSIZE(sink_times);
+    for (i = 0; i < ARRAYSIZE(sink_times) && k == ARRAYSIZE(sink_times); i++)
+        if (sink_times[i].stream == iface) k = i;
+    for (i = 0; i < ARRAYSIZE(sink_times) && k == ARRAYSIZE(sink_times); i++)
+        if (!sink_times[i].stream) k = i;
+    if (k == ARRAYSIZE(sink_times)) k = sink_times_next++ % ARRAYSIZE(sink_times);
     if (sink_times[k].stream != iface)
     {
         sink_times[k].stream = iface;
@@ -1070,6 +1106,7 @@ static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMF
     if (sample && (m = mux_get(iface, &i)))
     {
         IMFSample *copy;
+        hr = MF_E_NOTACCEPTING;
         if (m->st[i].held_count < MUX_HELD && SUCCEEDED(hr = copy_sample(sample, &copy)))
         {
             m->st[i].held[m->st[i].held_count++] = copy;
@@ -1077,7 +1114,6 @@ static HRESULT STDMETHODCALLTYPE stream_process_sample(IMFStreamSink *iface, IMF
             due = mux_pump(m);
             hr = S_OK;
         }
-        else if (SUCCEEDED(hr)) hr = MF_E_NOTACCEPTING;
         LeaveCriticalSection(&mux_cs);
         if (due) mux_send_ends(m);
         return hr;
