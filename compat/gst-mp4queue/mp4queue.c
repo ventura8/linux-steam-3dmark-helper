@@ -38,7 +38,12 @@ static GstStaticPadTemplate audio_template = GST_STATIC_PAD_TEMPLATE("audio_%u",
 /* Around a decoder format change Wine's H.264 path can hand mp4mux a buffer without a
  * presentation time ("Buffer has no PTS"), which stops the whole file. Give it one: the
  * previous buffer's time plus its duration, else its decode time. */
-typedef struct { GstClockTime next; } PtsState;
+/* Video: Wine gives the H.264 parser no decode times, and it numbers frames at the type's
+ * frame rate, which for a variable frame rate source (PCMark's 25-30 fps clips) is not the
+ * frames' rate; mp4mux times samples by decode time, so the track came out short (8.2 s of
+ * a 10.25 s clip). Wine's H.264 encoder emits no B-frames: decode time = presentation time,
+ * as long as presentation times keep increasing (else the parser's, kept increasing). */
+typedef struct { GstClockTime next, last_pts, last_dts; gboolean video, reordered; } PtsState;
 
 static GstPadProbeReturn fix_pts(GstPad *pad, GstPadProbeInfo *info, gpointer data)
 {
@@ -50,7 +55,10 @@ static GstPadProbeReturn fix_pts(GstPad *pad, GstPadProbeInfo *info, gpointer da
         /* a new timeline: the previous buffer's time means nothing for it */
         GstEventType type = GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info));
         if (type == GST_EVENT_SEGMENT || type == GST_EVENT_FLUSH_STOP || type == GST_EVENT_STREAM_START)
-            state->next = GST_CLOCK_TIME_NONE;
+        {
+            state->next = state->last_pts = state->last_dts = GST_CLOCK_TIME_NONE;
+            state->reordered = FALSE;
+        }
         return GST_PAD_PROBE_OK;
     }
     buf = GST_PAD_PROBE_INFO_BUFFER(info);
@@ -68,6 +76,26 @@ static GstPadProbeReturn fix_pts(GstPad *pad, GstPadProbeInfo *info, gpointer da
     }
     if (GST_BUFFER_PTS_IS_VALID(buf))
         state->next = GST_BUFFER_PTS(buf) + (GST_BUFFER_DURATION_IS_VALID(buf) ? GST_BUFFER_DURATION(buf) : 0);
+    if (state->video && GST_BUFFER_PTS_IS_VALID(buf))
+    {
+        GstClockTime pts = GST_BUFFER_PTS(buf), dts;
+        if (GST_CLOCK_TIME_IS_VALID(state->last_pts) && pts <= state->last_pts && !state->reordered)
+        {
+            state->reordered = TRUE;
+            GST_WARNING_OBJECT(pad, "frames out of order: keeping the parser's decode times");
+        }
+        dts = state->reordered ? GST_BUFFER_DTS(buf) : pts;
+        if (GST_CLOCK_TIME_IS_VALID(state->last_dts) && (!GST_CLOCK_TIME_IS_VALID(dts) || dts <= state->last_dts))
+            dts = state->last_dts + 1;
+        if (dts != GST_BUFFER_DTS(buf))
+        {
+            buf = gst_buffer_make_writable(buf);
+            GST_BUFFER_DTS(buf) = dts;
+            GST_PAD_PROBE_INFO_DATA(info) = buf;
+        }
+        state->last_pts = pts;
+        state->last_dts = dts;
+    }
     return GST_PAD_PROBE_OK;
 }
 
@@ -104,7 +132,8 @@ static GstPad *request_new_pad(GstElement *element, GstPadTemplate *templ, const
 
     queue_sink = gst_element_get_static_pad(queue, "sink");
     state = g_new0(PtsState, 1);
-    state->next = GST_CLOCK_TIME_NONE;
+    state->next = state->last_pts = state->last_dts = GST_CLOCK_TIME_NONE;
+    state->video = g_str_has_prefix(GST_PAD_TEMPLATE_NAME_TEMPLATE(templ), "video");
     gst_pad_add_probe(queue_sink, GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, fix_pts, state, g_free);
     ghost = gst_ghost_pad_new_from_template(GST_PAD_NAME(mux_pad), queue_sink, templ);
     gst_object_unref(queue_sink);
