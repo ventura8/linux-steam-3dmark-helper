@@ -90,7 +90,10 @@ if [[ -n $s32 && -f $s32/opencl_wine.dll && -f $h/3dmark-helper-opencl.so ]]; th
     cmp -s "$h/3dmark-helper-opencl_wine.dll" "$p/x86_64-windows/opencl_wine.dll" ||
       install -m644 "$h/3dmark-helper-opencl_wine.dll" "$p/x86_64-windows/opencl_wine.dll"
     mkdir -p "$p/x86_64-unix/opencl-vendors"
-    for icd in /etc/OpenCL/vendors/*.icd; do
+    # the helper's prepared copy (vendor files + preload list), else the host's vendor files
+    vend=$h/3dmark-helper-opencl-vendors
+    [[ -d $vend ]] || vend=/etc/OpenCL/vendors
+    for icd in "$vend"/*; do
       [[ -f $icd ]] && { cmp -s "$icd" "$p/x86_64-unix/opencl-vendors/${icd##*/}" || install -m644 "$icd" "$p/x86_64-unix/opencl-vendors/"; }
     done
   done

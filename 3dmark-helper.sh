@@ -311,6 +311,10 @@ cmd_doctor() {
     [[ -n $v ]] && ok "NVIDIA driver $v" || bad "NVIDIA GPU present but nvidia-smi not working"
     [[ -n $v ]] && { dpkg -s "libnvidia-gl-$v:i386" &>/dev/null && ok "libnvidia-gl-$v:i386" || bad "libnvidia-gl-$v:i386 missing"; }
   fi
+  # PCMark 10 Video Editing needs an OpenCL driver for the GPU
+  local icds
+  icds=$(find /etc/OpenCL/vendors -maxdepth 1 -name '*.icd' -printf '%f ' 2>/dev/null)
+  [[ -n $icds ]] && ok "OpenCL drivers: $icds" || warn "no OpenCL driver: PCMark 10 Video Editing fails (run: $0 deps)"
   command -v vulkaninfo &>/dev/null && { vulkaninfo --summary 2>/dev/null | grep -E 'deviceName' | sed 's/^ */  /' || true; } || warn "vulkan-tools not installed"
   command -v tesseract &>/dev/null && ok "tesseract (automatic CD keys)" || warn "tesseract-ocr missing: CD keys need one click (run: $0 deps)"
   info "Steam"
@@ -367,8 +371,14 @@ cmd_deps() {
   if has_gpu 10de; then
     local v
     v=$(nvidia_ver)
-    if [[ -n $v ]]; then pkgs+=("libnvidia-gl-$v:i386"); else warn "NVIDIA GPU found but no working driver — install one with: sudo ubuntu-drivers install"; fi
+    # libnvidia-compute: the driver's OpenCL (PCMark 10 Video Editing)
+    if [[ -n $v ]]; then pkgs+=("libnvidia-gl-$v:i386" "libnvidia-compute-$v"); else warn "NVIDIA GPU found but no working driver — install one with: sudo ubuntu-drivers install"; fi
   fi
+  # OpenCL for PCMark 10 Video Editing: the loader and the GPU's driver (Intel: compute runtime,
+  # AMD: Mesa's rusticl); binutils' strings maps the driver's own run-time libraries
+  pkgs+=(ocl-icd-libopencl1 binutils)
+  has_gpu 8086 && pkgs+=(intel-opencl-icd)
+  has_gpu 1002 && pkgs+=(mesa-opencl-icd)
   echo "  packages: ${pkgs[*]}"
   confirm "Enable i386 and install these?" || return 1
   dpkg --print-foreign-architectures | grep -qx i386 || sudo dpkg --add-architecture i386
@@ -906,11 +916,42 @@ opencl_install_proton() { # proton lib/wine dir
   local lib=$1 icd
   install -m644 "$STEAM_ROOT/3dmark-helper-opencl_wine.dll" "$lib/x86_64-windows/opencl_wine.dll" || return 1
   install -m644 "$STEAM_ROOT/3dmark-helper-opencl.so" "$lib/x86_64-unix/opencl.so" || return 1
+  opencl_vendors_prepare
+  rm -rf "$lib/x86_64-unix/opencl-vendors"
   mkdir -p "$lib/x86_64-unix/opencl-vendors"
-  for icd in /etc/OpenCL/vendors/*.icd; do
+  for icd in "$STEAM_ROOT/3dmark-helper-opencl-vendors"/*; do
     [[ -f $icd ]] && install -m644 "$icd" "$lib/x86_64-unix/opencl-vendors/"
   done
   return 0
+}
+
+# The host's OpenCL vendor files, plus "preload": host libraries a driver loads by name at
+# run time (Intel: its kernel compiler libigc), which Steam's container can't find
+# (compat/wine-opencl/vendors.c loads them). The launch wrapper copies this folder into
+# Proton after updates.
+opencl_vendors_prepare() {
+  local dir=$STEAM_ROOT/3dmark-helper-opencl-vendors icd lib name path
+  local -a libs=()
+  rm -rf "$dir" && mkdir -p "$dir" || return 1
+  for icd in /etc/OpenCL/vendors/*.icd; do
+    [[ -f $icd ]] || continue
+    install -m644 "$icd" "$dir/"
+    lib=$(head -1 "$icd")
+    [[ $lib == /* && -f $lib ]] || continue
+    libs+=("$lib")
+    # libraries it names (dlopen() targets) that the host has
+    for name in $(strings "$lib" 2>/dev/null | grep -xE 'lib[A-Za-z0-9_+-]+\.so\.[0-9]+' | sort -u); do
+      path=$(ldconfig -p 2>/dev/null | awk -v n="$name" '$1 == n && /x86-64/ {print $NF; exit}')
+      [[ -n $path ]] && libs+=("$path")
+    done
+  done
+  ((${#libs[@]})) || return 0
+  # each with its dependencies, minus the C/C++ runtime the container provides
+  for lib in "${libs[@]}"; do
+    echo "$lib"
+    ldd "$lib" 2>/dev/null | awk '$2 == "=>" && $3 ~ /^\// {print $3}'
+  done | grep -vE '/(libc|libm|libdl|libpthread|librt|libresolv|libstdc\+\+|libgcc_s|ld-linux[^/]*)\.so' |
+    awk '!seen[$0]++' >"$dir/preload"
 }
 
 pcmark_video_fix() {

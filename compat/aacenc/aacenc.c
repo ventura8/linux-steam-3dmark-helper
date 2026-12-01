@@ -285,12 +285,16 @@ static HRESULT STDMETHODCALLTYPE t_SetInputType(IMFTransform *iface, DWORD id, I
         hr = MF_E_INVALIDMEDIATYPE;
     else if (!(flags & MFT_SET_TYPE_TEST_ONLY))
     {
+        IMFMediaType *t = NULL;
+        /* build the new type first: on failure the current one stays */
+        if (FAILED(hr = make_pcm_type(rate, channels, &t))) goto done;
         if (e->in_type) IMFMediaType_Release(e->in_type);
-        hr = make_pcm_type(rate, channels, &e->in_type);
+        e->in_type = t;
         e->rate = rate;
         e->channels = channels;
         if (SUCCEEDED(hr)) hr = open_codec(e);
     }
+done:
     LeaveCriticalSection(&e->cs);
     return hr;
 }
@@ -320,12 +324,16 @@ static HRESULT STDMETHODCALLTYPE t_SetOutputType(IMFTransform *iface, DWORD id, 
     {
         IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &bytes);
         if (bytes < 1000 || bytes > 40000) bytes = 24000;
+        IMFMediaType *t = NULL;
+        /* build the new type first: on failure the current one stays */
+        if (FAILED(hr = make_aac_type(rate, channels, bytes, &t))) goto done;
         if (e->out_type) IMFMediaType_Release(e->out_type);
-        hr = make_aac_type(rate, channels, bytes, &e->out_type);
+        e->out_type = t;
         e->rate = rate;
         e->channels = channels;
         if (SUCCEEDED(hr)) hr = open_codec(e);
     }
+done:
     LeaveCriticalSection(&e->cs);
     return hr;
 }
@@ -364,9 +372,13 @@ static HRESULT STDMETHODCALLTYPE t_GetInputStatus(IMFTransform *iface, DWORD id,
 {
     struct encoder *e = impl(iface);
     if (id) return MF_E_INVALIDSTREAMNUMBER;
-    if (!e->ctx) return MF_E_TRANSFORM_TYPE_NOT_SET;
-    *flags = e->pcm_frames < MAX_PENDING ? MFT_INPUT_STATUS_ACCEPT_DATA : 0;
-    return S_OK;
+    HRESULT hr = S_OK;
+    EnterCriticalSection(&e->cs);
+    if (!e->ctx) hr = MF_E_TRANSFORM_TYPE_NOT_SET;
+    /* matches ProcessInput: no input while draining or with a full buffer */
+    else *flags = !e->draining && e->pcm_frames < MAX_PENDING ? MFT_INPUT_STATUS_ACCEPT_DATA : 0;
+    LeaveCriticalSection(&e->cs);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE t_GetOutputStatus(IMFTransform *iface, DWORD *flags)
