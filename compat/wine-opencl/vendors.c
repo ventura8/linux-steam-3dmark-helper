@@ -15,6 +15,8 @@
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <errno.h>
+#include <signal.h>
 #include <dlfcn.h>
 #include <limits.h>
 #include <stdio.h>
@@ -23,6 +25,53 @@
 #include <unistd.h>
 
 #define MAX_LIBS 64
+#define TMP_PREFIX "opencl-vendors-"
+
+static char tmp_dir[64]; /* this process's mapped vendor folder, removed at exit */
+
+/* remove a folder of vendor files (flat: .icd files only) */
+static void remove_dir(const char *path)
+{
+    char file[PATH_MAX];
+    struct dirent *de;
+    DIR *d;
+
+    if (!(d = opendir(path))) return;
+    while ((de = readdir(d)))
+    {
+        if (de->d_name[0] == '.') continue;
+        if (snprintf(file, sizeof(file), "%s/%s", path, de->d_name) < (int)sizeof(file)) unlink(file);
+    }
+    closedir(d);
+    rmdir(path);
+}
+
+static void remove_tmp_dir(void)
+{
+    if (tmp_dir[0]) remove_dir(tmp_dir);
+}
+
+/* folders are named opencl-vendors-<pid>-XXXXXX: remove those of processes that are
+ * gone (killed before their exit handler ran) */
+static void sweep_stale(void)
+{
+    char path[PATH_MAX];
+    struct dirent *de;
+    long pid;
+    char *end;
+    DIR *d;
+
+    if (!(d = opendir("/tmp"))) return;
+    while ((de = readdir(d)))
+    {
+        if (strncmp(de->d_name, TMP_PREFIX, sizeof(TMP_PREFIX) - 1)) continue;
+        pid = strtol(de->d_name + sizeof(TMP_PREFIX) - 1, &end, 10);
+        if (end == de->d_name + sizeof(TMP_PREFIX) - 1 || *end != '-' || pid <= 0) continue;
+        if (kill((pid_t)pid, 0) == 0 || errno != ESRCH) continue;
+        if (snprintf(path, sizeof(path), "/tmp/%s", de->d_name) < (int)sizeof(path)) remove_dir(path);
+    }
+    closedir(d);
+}
 
 /* a host path as this process sees it: under /run/host when only the host has it */
 static void host_path(const char *path, char *out, size_t size)
@@ -75,7 +124,7 @@ static void preload(const char *dir)
  * at mapped copies of them in a new temporary folder */
 static void set_vendors(const char *dir)
 {
-    char file[PATH_MAX], line[PATH_MAX], path[PATH_MAX], tmp[] = "/tmp/opencl-vendors-XXXXXX";
+    char file[PATH_MAX], line[PATH_MAX], path[PATH_MAX], tmp[64];
     const char *use = dir;
     struct dirent *de;
     size_t len;
@@ -83,6 +132,7 @@ static void set_vendors(const char *dir)
     FILE *f, *o;
     int pass;
 
+    snprintf(tmp, sizeof(tmp), "/tmp/" TMP_PREFIX "%ld-XXXXXX", (long)getpid());
     for (pass = 0; pass < 2; pass++)
     {
         if (!(d = opendir(dir))) return;
@@ -113,6 +163,8 @@ static void set_vendors(const char *dir)
         {
             if (!de || !mkdtemp(tmp)) break;
             use = tmp;
+            strcpy(tmp_dir, tmp);
+            atexit(remove_tmp_dir);
         }
     }
     setenv("OCL_ICD_VENDORS", use, 0);
@@ -123,8 +175,16 @@ __attribute__((constructor)) static void opencl_vendors_init(void)
     char dir[PATH_MAX];
     Dl_info info;
     char *slash;
+    const char *vendors = getenv("OCL_ICD_VENDORS");
 
-    if (getenv("OCL_ICD_VENDORS") || getenv("OCL_ICD_FILENAMES")) return;
+    /* a folder inherited from a parent process goes away when the parent exits: make our own */
+    if (vendors && !strncmp(vendors, "/tmp/" TMP_PREFIX, sizeof("/tmp/" TMP_PREFIX) - 1))
+    {
+        unsetenv("OCL_ICD_VENDORS");
+        vendors = NULL;
+    }
+    if (vendors || getenv("OCL_ICD_FILENAMES")) return;
+    sweep_stale();
     if (!dladdr((void *)opencl_vendors_init, &info) || !info.dli_fname) return;
     if (snprintf(dir, sizeof(dir), "%s", info.dli_fname) >= (int)sizeof(dir)) return;
     if (!(slash = strrchr(dir, '/'))) return;
