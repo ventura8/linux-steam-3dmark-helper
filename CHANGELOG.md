@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+### Fixed
+
+- OpenCL under Steam's runtime: the mapped vendor folder (`/tmp/opencl-vendors-<pid>-*`) is now removed when the process exits, and folders left by killed processes are cleaned up at the next start. Before, every benchmark launch left one behind until reboot.
+
 ## [0.6.5] - 2026-12-01
 
 ### Fixed
