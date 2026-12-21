@@ -1586,6 +1586,7 @@ main() {
     install | doctor | deps | install-steam | login | install-apps | setup | prefix | key | launch-options | logs | tests | systeminfo | shortcuts | titlebar | headless)
       telemetry_start "$c" "${1:-}"
       ;;
+    *) ;; # Help, version, telemetry controls and unknown commands are not reported.
   esac
   case $c in
     telemetry) telemetry_python "${1:-status}" "$VERSION" ;;

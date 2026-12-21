@@ -38,10 +38,10 @@ COMMANDS = frozenset(
 )
 APPS = frozenset(["3dmark", "3dmark11", "pcmark10", "3dmark-demo", "pcmark10-demo"])
 ENV_KEYS = {
-    "enabled": "HELPER_TELEMETRY",
-    "endpoint": "HELPER_BETTER_STACK_ENDPOINT",
-    "token": "HELPER_BETTER_STACK_TOKEN",
-    "dsn": "HELPER_BETTER_STACK_DSN",
+    "HELPER_TELEMETRY": "enabled",
+    "HELPER_BETTER_STACK_ENDPOINT": "endpoint",
+    "HELPER_BETTER_STACK_TOKEN": "token",
+    "HELPER_BETTER_STACK_DSN": "dsn",
 }
 
 
@@ -63,7 +63,7 @@ def read_config():
                 raise ValueError("Invalid telemetry configuration")
     except FileNotFoundError:
         pass
-    for key, env in ENV_KEYS.items():
+    for env, key in ENV_KEYS.items():
         if env in os.environ:
             config[key] = os.environ[env]
     config["enabled"] = config.get("enabled") is True or config.get("enabled") == "1"
@@ -79,13 +79,13 @@ def valid_url(value, *, dsn=False):
         return bool(
             url.scheme == "https"
             and url.hostname
-            and re.fullmatch(r"s[0-9]+\.[a-z0-9-]+\.betterstackdata\.com", url.hostname)
+            and re.fullmatch(r"s\d+\.[a-z0-9-]+\.betterstackdata\.com", url.hostname, re.ASCII)
             and url.port in (None, 443)
             and not url.query
             and not url.fragment
             and not url.password
             and (
-                (dsn and url.username and re.fullmatch(r"/[0-9]+", url.path))
+                (dsn and url.username and re.fullmatch(r"/\d+", url.path, re.ASCII))
                 or (not dsn and not url.username and url.path in ("", "/"))
             )
         )
@@ -105,7 +105,12 @@ def event_from_args(args):
     command = command if command in COMMANDS else "unknown"
     status = integer(status, 255)
     failures = integer(failures, 10000)
-    outcome = "cancelled" if status in (130, 143) else "failure" if status or failures else "success"
+    if status in (130, 143):
+        outcome = "cancelled"
+    elif status or failures:
+        outcome = "failure"
+    else:
+        outcome = "success"
     return {
         "dt": datetime.now(timezone.utc).isoformat(),
         "service": SERVICE,
@@ -116,7 +121,7 @@ def event_from_args(args):
         "level": "error" if outcome == "failure" else "info",
         "command": command,
         "app": app if app in APPS else "unspecified",
-        "release": version if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) else "unknown",
+        "release": version if re.fullmatch(r"\d+\.\d+\.\d+", version, re.ASCII) else "unknown",
         "outcome": outcome,
         "exit_code": status,
         "duration_ms": integer(duration, 604800000),
@@ -167,7 +172,8 @@ def error_event(event):
 def send_error(config, event):
     if not valid_url(config.get("dsn"), dsn=True) or importlib.util.find_spec("sentry_sdk") is None:
         return False
-    import sentry_sdk  # noqa: PLC0415 -- optional dependency, loaded only for error reports
+    # Optional dependency, loaded only for error reports.
+    import sentry_sdk  # noqa: PLC0415
 
     safe = error_event(event)
     client = sentry_sdk.Client(
