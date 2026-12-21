@@ -77,8 +77,9 @@ its `outcome` still becomes `failure`. Interruptions use exit code 130 or 143 an
 This reports helper command outcomes, not crashes inside Steam, Proton, or benchmark processes launched separately.
 Subshell warnings and failures may not contribute to the main-shell counters. SIGKILL and power loss cannot report.
 
-Delivery is best effort: one attempt per destination, a two-second HTTP timeout, a two-second SDK flush and a
-six-second total process deadline. Reports do not retry on later commands and there is no disk queue.
+Delivery is best effort: one submission per destination, a two-second Logs HTTP timeout, a two-second SDK flush and a
+six-second total process deadline. The SDK may retry connections within that deadline.
+Reports do not retry on later commands and there is no disk queue.
 Redirects are refused for Logs; endpoints must be Better Stack HTTPS ingestion hosts.
 The original command exit status and output are preserved. Telemetry may add up to six seconds at shutdown.
 Per-invocation bounds are not an account-wide ingestion or spending cap.
