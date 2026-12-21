@@ -59,6 +59,14 @@ setup() {
   ! grep -q Example "$REPORT"
 }
 
+@test "explicit fatal errors record a source line without sending the message" {
+  export HELPER_TELEMETRY=1 REPORT="$BATS_TEST_TMPDIR/report"
+  run bash -c 'source "$1/3dmark-helper.sh"; telemetry_python() { printf "%s\n" "$@" >"$REPORT"; }; telemetry_start setup; die PRIVATE-ERROR-TEXT' _ "$ROOT"
+  [ "$status" -eq 1 ]
+  [ "$(tail -1 "$REPORT")" -gt 0 ]
+  ! grep -q PRIVATE-ERROR-TEXT "$REPORT"
+}
+
 @test "successful command remains successful with broken telemetry configuration" {
   export HELPER_TELEMETRY=1
   run bash -c 'source "$1/3dmark-helper.sh"; telemetry_start doctor; exit 0' _ "$ROOT"

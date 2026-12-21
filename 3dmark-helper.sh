@@ -45,6 +45,7 @@ warn() {
 info() { printf '%s==>%s %s\n' "$C_B" "$C_0" "$*"; }
 die() {
   printf '%sERROR:%s %s\n' "$C_R" "$C_0" "$*" >&2
+  TELEMETRY_LINE=${BASH_LINENO[0]:-0}
   exit 1
 }
 FAILS=0
