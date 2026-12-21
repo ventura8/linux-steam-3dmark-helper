@@ -4,6 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
+### Added
+
+- Optional Better Stack command analytics and error reporting, disabled by default, with private configuration and an environment kill switch.
+- Safe command outcomes, release tags, duration, warning and diagnostic failure counts; optional native grouped Errors via the official Sentry SDK.
+- `telemetry status` and `telemetry test`, separate credential handling, bounded delivery and privacy regression tests.
+- Setup and operations documentation based on RoRadio and Whisper Pro ASR integration lessons.
+
 ## [0.6.6] - 2026-12-02
 
 ### Fixed
