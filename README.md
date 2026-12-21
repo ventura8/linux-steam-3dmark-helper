@@ -236,6 +236,6 @@ Releases: push a tag `vX.Y.Z` on `main`; CI checks it matches `VERSION`, runs th
 
 ## Optional error reporting and analytics
 
-Better Stack reporting is enabled by default when ingestion credentials are configured. It records safe command outcomes, diagnostic counts and
+Better Stack reporting is enabled by default using a bundled public submission-only DSN; no setup or SDK is needed. It records safe command outcomes, diagnostic counts and
 durations, with separate native error grouping through an optional SDK. It never uploads CD keys or raw logs.
 See [setup, privacy, verification and analytics](docs/telemetry.md). `HELPER_TELEMETRY=0` always disables reporting.

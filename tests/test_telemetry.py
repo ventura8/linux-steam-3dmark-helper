@@ -139,52 +139,89 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data)["duration_ms"], 3000)
         self.assertEqual(opener.open.call_args.kwargs["timeout"], 2)
 
-    def test_error_sdk_enrichment_is_removed(self):
-        sdk = MagicMock()
-        with (
-            patch.dict("sys.modules", {"sentry_sdk": sdk}),
-            patch.object(telemetry.importlib.util, "find_spec", return_value=True),
-        ):
-            self.assertTrue(
-                telemetry.send_error({"dsn": "https://public@s1.eu.betterstackdata.com/1"}, self.event)
+    def test_default_dsn_needs_no_private_config(self):
+        config = telemetry.read_config()
+        self.assertTrue(config["enabled"])
+        self.assertEqual(config["dsn"], telemetry.DEFAULT_DSN)
+        self.assertNotIn("token", config)
+        self.assertNotIn("endpoint", config)
+
+    def test_custom_destinations_never_fall_back_to_default(self):
+        for config in ({"dsn": ""}, {"endpoint": "https://invalid.example"}, {"token": "invalid"}):
+            with self.subTest(config=config):
+                self.save_config(config)
+                self.assertNotEqual(telemetry.read_config().get("dsn"), telemetry.DEFAULT_DSN)
+
+    def test_env_destination_overrides_bundled_default(self):
+        os.environ["HELPER_BETTER_STACK_DSN"] = "https://custom@s1.eu.betterstackdata.com/1"
+        self.assertEqual(telemetry.read_config()["dsn"], os.environ["HELPER_BETTER_STACK_DSN"])
+
+    def test_log_envelope_is_typed_and_contains_no_exception(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 200
+        self.event["private"] = "PRIVATE-SECRET"
+        with patch.object(telemetry, "build_opener", return_value=opener):
+            self.assertTrue(telemetry.send_log({"dsn": telemetry.DEFAULT_DSN}, self.event))
+        request = opener.open.call_args.args[0]
+        header, item, payload = map(json.loads, request.data.splitlines())
+        self.assertEqual(item["type"], "log")
+        self.assertEqual(item["item_count"], 1)
+        self.assertEqual(item["content_type"], "application/vnd.sentry.items.log+json")
+        self.assertEqual(item["length"], len(request.data.splitlines()[2]))
+        log = payload["items"][0]
+        self.assertIsInstance(log["timestamp"], float)
+        self.assertEqual(log["trace_id"], self.event["event_id"])
+        self.assertEqual(log["attributes"]["duration_ms"], {"type": "integer", "value": 3000})
+        self.assertEqual(log["attributes"]["command"], {"type": "string", "value": "doctor"})
+        self.assertNotIn("exception", payload)
+        self.assertNotIn(b"PRIVATE-SECRET", request.data)
+        self.assertNotIn("event_id", header)
+        self.assertNotIn("Authorization", request.headers)
+        self.assertIn("sentry_key=", request.get_header("X-sentry-auth"))
+        self.assertTrue(request.full_url.endswith("/api/3006564/envelope/"))
+        self.assertNotIn("@", request.full_url)
+        self.assertEqual(opener.open.call_args.kwargs["timeout"], 2)
+
+    def test_error_envelope_is_allowlisted_without_sdk(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 200
+        self.event["user"] = {"name": "PRIVATE-USER"}
+        with patch.object(telemetry, "build_opener", return_value=opener):
+            self.assertTrue(telemetry.send_error({"dsn": telemetry.DEFAULT_DSN}, self.event))
+        request = opener.open.call_args.args[0]
+        header, item, payload = map(json.loads, request.data.splitlines())
+        self.assertEqual(item["type"], "event")
+        self.assertEqual(header["event_id"], payload["event_id"])
+        self.assertEqual(payload, telemetry.error_event(self.event))
+        self.assertEqual(payload["environment"], "production")
+        self.assertNotIn(b"PRIVATE-USER", request.data)
+        self.assertNotIn("user", payload)
+        self.assertNotIn("server_name", payload)
+
+    def test_connection_test_marks_error_as_verification(self):
+        event = telemetry.event_from_args(["telemetry", "", "0.7.2", "0", "0", "0", "0", "0"])
+        self.assertEqual(telemetry.error_event(event)["environment"], "verification")
+
+    def test_bad_dsn_does_not_make_network_request(self):
+        with patch.object(telemetry, "build_opener") as opener:
+            for dsn in ("", "https://public@evil.example/1", "https://bad,key@s1.eu.betterstackdata.com/1"):
+                self.assertFalse(telemetry.send_log({"dsn": dsn}, self.event))
+                self.assertFalse(telemetry.send_error({"dsn": dsn}, self.event))
+            opener.assert_not_called()
+
+    def test_failed_legacy_destination_does_not_duplicate_to_public_dsn(self):
+        with patch.object(telemetry, "send_envelope") as envelope:
+            self.assertFalse(
+                telemetry.send_log({"endpoint": "invalid", "dsn": telemetry.DEFAULT_DSN}, self.event)
             )
-        options = sdk.Client.call_args.kwargs
-        safe = options["before_send"](
-            {"user": "private", "server_name": "hostname", "extra": {"token": "secret"}}, {}
-        )
-        self.assertNotIn("private", json.dumps(safe))
-        self.assertNotIn("secret", json.dumps(safe))
-        self.assertNotIn("hostname", json.dumps(safe))
-        self.assertFalse(options["default_integrations"])
-        sdk.Client.return_value.flush.assert_called_once_with(timeout=2)
+            envelope.assert_not_called()
 
-    @unittest.skipUnless(importlib.util.find_spec("sentry_sdk"), "optional SDK not installed")
-    def test_real_sdk_serializes_only_safe_fields(self):
-        import sentry_sdk
-        from sentry_sdk.transport import Transport
-
-        envelopes = []
-
-        class CaptureTransport(Transport):
-            def capture_envelope(self, envelope):
-                # Exercise the actual JSON serializer, not just the callback.
-                envelopes.append(envelope.serialize())
-
-        real_client = sentry_sdk.Client
-
-        def client(**kwargs):
-            return real_client(**kwargs, transport=CaptureTransport, server_name="PRIVATE-HOSTNAME")
-
-        with patch.object(sentry_sdk, "Client", side_effect=client):
-            self.assertTrue(
-                telemetry.send_error({"dsn": "https://public@s1.eu.betterstackdata.com/1"}, self.event)
-            )
-        self.assertEqual(len(envelopes), 1)
-        self.assertNotIn(b"PRIVATE-HOSTNAME", envelopes[0])
-        payload = json.loads(envelopes[0].splitlines()[2])
-        self.assertEqual(set(payload), set(telemetry.error_event(self.event)))
-        self.assertEqual(payload["extra"]["duration_ms"], 3000)
-        self.assertEqual(payload["exception"]["values"][0]["type"], "HelperCommandFailure")
+    def test_non_success_status_is_not_accepted(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 429
+        with patch.object(telemetry, "build_opener", return_value=opener):
+            self.assertFalse(telemetry.send_log({"dsn": telemetry.DEFAULT_DSN}, self.event))
+        opener.open.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-21
+
+- Make default-on Better Stack reporting work on fresh installs with a public submission-only DSN, without private Logs credentials, an SDK, or a relay.
+- Send analytics as typed structured Log envelopes and failures as separate Error envelopes using the Python standard library.
+- Preserve opt-outs and explicit custom destinations, prevent redirects and duplicate delivery, and bound HTTP delivery.
+- Document the application's fixed metrics schema and detailed Logs analytics, and discard ingestion-added user data in the maintainer application.
+
 ## [0.7.1] - 2026-12-21
 
 - Enable Better Stack telemetry by default when ingestion credentials are configured; no separate opt-in is needed.
