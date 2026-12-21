@@ -22,6 +22,16 @@ setup() {
   [[ $output != *secret-token-value* ]]
 }
 
+@test "fresh install has configured default telemetry without an SDK" {
+  unset HELPER_TELEMETRY HELPER_BETTER_STACK_DSN HELPER_BETTER_STACK_ENDPOINT HELPER_BETTER_STACK_TOKEN
+  run "$ROOT/3dmark-helper.sh" telemetry status
+  [ "$status" -eq 0 ]
+  [[ $output == *'"enabled": true'* ]]
+  [[ $output == *'"logs_configured": true'* ]]
+  [[ $output == *'"errors_configured": true'* ]]
+  [[ $output == *'"transport": "stdlib-http"'* ]]
+}
+
 @test "disabled connection test explains how to re-enable reporting" {
   run "$ROOT/3dmark-helper.sh" telemetry test
   [ "$status" -eq 1 ]
@@ -68,7 +78,7 @@ setup() {
 }
 
 @test "successful command remains successful with broken telemetry configuration" {
-  export HELPER_TELEMETRY=1
+  export HELPER_TELEMETRY=1 HELPER_BETTER_STACK_DSN=https://invalid.example/1
   run bash -c 'source "$1/3dmark-helper.sh"; telemetry_start doctor; exit 0' _ "$ROOT"
   [ "$status" -eq 0 ]
 }

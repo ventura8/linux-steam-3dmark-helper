@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 setup() {
+  export HELPER_TELEMETRY=0 # Fixture commands must never enter production analytics.
   ROOT="$BATS_TEST_DIRNAME/.."
   TMP="$BATS_TEST_TMPDIR"
   cp "$ROOT"/tests/fixtures/*.vdf "$TMP/"

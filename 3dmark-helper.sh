@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.7.1
+VERSION=0.7.2
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -54,8 +54,7 @@ TELEMETRY_WARNINGS=0
 TELEMETRY_LINE=0
 
 telemetry_python() {
-  local python="${XDG_DATA_HOME:-$HOME/.local/share}/linux-steam-3dmark-helper/telemetry-venv/bin/python"
-  if [[ -x $python ]]; then "$python" -I "$HERE/lib/telemetry.py" "$@"; else python3 -I "$HERE/lib/telemetry.py" "$@"; fi
+  python3 -I "$HERE/lib/telemetry.py" "$@"
 }
 
 telemetry_exit() {
@@ -1568,7 +1567,7 @@ Usage: $0 [--ask] <command> [args]   (default: fully automatic)
 Apps: 3dmark, 3dmark11, pcmark10
 Without a paid 3DMark / PCMark 10, the free Steam demos are used (DEMO="3dmark pcmark10" forces them).
 Env: PROTON_TOOL=proton_experimental  OSMESA=1 (blank launcher fix)  SKIP_3DMARK11=1  ASSUME_YES=1
-Telemetry is enabled by default when configured. See docs/telemetry.md; HELPER_TELEMETRY=0 always disables it.
+Telemetry is enabled by default. See docs/telemetry.md; HELPER_TELEMETRY=0 always disables it.
 EOF
 }
 

@@ -26,7 +26,6 @@ jobs:
           sudo apt-get install -y shellcheck shfmt
           python3 -m venv /tmp/lint
           /tmp/lint/bin/pip install -r requirements-dev.txt
-          /tmp/lint/bin/pip install -r lib/requirements-telemetry.txt
           # actionlint release binary, pinned by SHA-256 (published checksums for v1.7.8)
           curl -fsSL --proto '=https' -o /tmp/actionlint.tgz \
             https://github.com/rhysd/actionlint/releases/download/v1.7.8/actionlint_1.7.8_linux_amd64.tar.gz
@@ -45,7 +44,7 @@ jobs:
         run: |
           /tmp/lint/bin/ruff check lib scripts
           /tmp/lint/bin/ruff format --check lib scripts
-      - name: Telemetry with the real optional SDK
+      - name: Telemetry wire format and opt-out
         run: /tmp/lint/bin/python -m unittest discover -s tests -p test_telemetry.py
       - name: YAML, Markdown, workflows
         run: |

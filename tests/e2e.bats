@@ -3,6 +3,7 @@
 # No Steam, GPU or network needed (d3dcompiler is pre-registered in the fixture).
 
 setup() {
+  export HELPER_TELEMETRY=0 # Fixture commands must never enter production analytics.
   ROOT="$BATS_TEST_DIRNAME/.."
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
