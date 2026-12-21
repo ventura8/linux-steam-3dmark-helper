@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versions: [SemVer](http
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-21
+
+- Enable Better Stack telemetry by default when ingestion credentials are configured; no separate opt-in is needed.
+- Preserve explicit opt-outs through `HELPER_TELEMETRY=0` or saved `"enabled": false` settings.
+- Document the default and opt-out controls, with regression coverage for configuration precedence.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added

@@ -32,7 +32,7 @@ flowchart LR
 | `scripts/build-thirdparty.sh` | Rebuilds `compat/wine*` from the pinned sources |
 | `lib/chorospatch.py` | Patch 3DMark's launcher so missing CPU instruction sets (no CPUID driver under Wine) don't block Time Spy / Night Raid |
 | `lib/appsettings.py` | Toggle SystemInfo scanning in 3DMark/PCMark `app-settings.json` |
-| `lib/telemetry.py` | Opt-in allowlisted command completion logs and optional Sentry SDK transport to Better Stack Errors; bounded delivery, no raw output |
+| `lib/telemetry.py` | Default-on, opt-out allowlisted command completion logs and optional Sentry SDK transport to Better Stack Errors; bounded delivery, no raw output |
 | `lib/launch-wrapper.sh` | Installed into the Steam folder; ends the prefix's Wine session after the game exe exits (SystemInfo scanner would keep it alive) |
 | `tests/` | Bats tests for VDF editing, GPU launch-option logic, Proton selection |
 
