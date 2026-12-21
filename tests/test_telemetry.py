@@ -29,10 +29,34 @@ class TelemetryTests(unittest.TestCase):
         path.chmod(0o600)
         return path
 
-    def test_disabled_default_does_not_send(self):
+    def test_saved_opt_out_does_not_send(self):
+        self.save_config({"enabled": False})
         with patch.object(telemetry, "deliver") as send:
             self.assertEqual(telemetry.main(["telemetry", "emit"]), 0)
             send.assert_not_called()
+
+    def test_default_is_enabled_without_config(self):
+        self.assertTrue(telemetry.read_config()["enabled"])
+
+    def test_omitted_enabled_sends_completion(self):
+        self.save_config({})
+        with patch.object(telemetry, "deliver") as send:
+            self.assertEqual(
+                telemetry.main(["telemetry", "emit", "doctor", "", "0.7.1", "0", "1000", "0", "0", "0"]),
+                0,
+            )
+            send.assert_called_once()
+
+    def test_env_opt_out_disables_default(self):
+        os.environ["HELPER_TELEMETRY"] = "0"
+        with patch.object(telemetry, "deliver") as send:
+            self.assertEqual(telemetry.main(["telemetry", "emit"]), 0)
+            send.assert_not_called()
+
+    def test_env_can_reenable_saved_opt_out(self):
+        self.save_config({"enabled": False})
+        os.environ["HELPER_TELEMETRY"] = "1"
+        self.assertTrue(telemetry.read_config()["enabled"])
 
     def test_env_kill_switch_overrides_saved_opt_in(self):
         self.save_config({"enabled": True})

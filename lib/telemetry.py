@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in, allowlisted command telemetry. No application output enters this module."""
+"""Opt-out, allowlisted command telemetry. No application output enters this module."""
 
 import importlib.util
 import json
@@ -66,7 +66,8 @@ def read_config():
     for env, key in ENV_KEYS.items():
         if env in os.environ:
             config[key] = os.environ[env]
-    config["enabled"] = config.get("enabled") is True or config.get("enabled") == "1"
+    enabled = config.get("enabled", True)
+    config["enabled"] = enabled is True or enabled == "1"
     return config
 
 
@@ -228,7 +229,7 @@ def main(argv):
         return 2
     if not config["enabled"]:
         if action == "test":
-            print("Telemetry is disabled. See docs/telemetry.md to opt in.", file=sys.stderr)
+            print("Telemetry is disabled. See docs/telemetry.md to re-enable reporting.", file=sys.stderr)
             return 1
         return 0
     args = argv[2:] if action == "emit" else ["telemetry", "", argv[2], "0", "0", "0", "0", "0"]

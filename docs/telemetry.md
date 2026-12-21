@@ -1,8 +1,15 @@
 # Better Stack errors and analytics
 
-Telemetry is **off by default**. The helper works without an account or network access to Better Stack.
-Opted-in commands send one completion event; help, version, status and unknown commands send nothing.
-`HELPER_TELEMETRY=0` overrides saved consent. No credentials ship in the repository or release packages.
+Telemetry is **enabled by default** when ingestion credentials are configured. The helper works without an account or network access to Better Stack.
+Reporting-enabled commands send one completion event; help, version, status and unknown commands send nothing.
+`HELPER_TELEMETRY=0` disables reporting regardless of saved settings. No credentials ship in the repository or release packages.
+
+## Opt out
+
+Set `HELPER_TELEMETRY=0` for a command, or export it in your shell profile to disable reporting persistently.
+Alternatively, set `"enabled": false` in the private configuration file below. Existing saved opt-outs remain honored.
+Omitting `enabled` enables reporting; `HELPER_TELEMETRY=1` explicitly re-enables it.
+Missing ingestion credentials still prevent delivery; enabling reporting does not provision a Better Stack account.
 
 ## Configure
 
@@ -65,7 +72,7 @@ Only the following fields leave the helper:
 | `duration_ms` | Elapsed command time, measured at one-second resolution |
 | `diagnostic_failures`, `warnings` | Counts observed in the main shell, including handled diagnostic failures |
 | `failure_line` | First unhandled Bash failure line, when available; 0 otherwise |
-| `sample_rate` | 1: every opted-in completion is attempted |
+| `sample_rate` | 1: every reporting-enabled completion is attempted |
 
 There are **no CD keys, command arguments, usernames, hostnames, persistent installation IDs, Steam IDs,
 paths, environment variables, raw logs, screenshots, benchmark results, exception text or stack locals**.
@@ -88,7 +95,7 @@ Per-invocation bounds are not an account-wide ingestion or spending cap.
 
 Filter on `event = command_completed` to exclude connection tests. Compare counts and failure rates by
 `command`, `app`, and `release`; inspect average/maximum `duration_ms`, diagnostic failures and warnings.
-These measure reported invocations, **not unique users**. They are biased toward opted-in installations and
+These measure reported invocations, **not unique users**. They are limited to configured installations with reporting enabled and
 successful network delivery. Low counts do not prove reliability.
 
 For persistent dashboards, extract low-cardinality labels for `event`, `command`, `outcome`, `app`, `release`,

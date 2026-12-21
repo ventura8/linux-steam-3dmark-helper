@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.7.0
+VERSION=0.7.1
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -1564,11 +1564,11 @@ Usage: $0 [--ask] <command> [args]   (default: fully automatic)
   titlebar                real title bars on KDE (KWin rule) and LXQt (Openbox / labwc rule)
   shortcuts               add 3DMark / 3DMark 11 to the app menu with proper icons
   logs                    bundle diagnostics into ~/3dmark-helper-logs-*.tar.gz
-  telemetry status|test   inspect opt-in telemetry or send a synthetic connection test
+  telemetry status|test   inspect telemetry or send a synthetic connection test
 Apps: 3dmark, 3dmark11, pcmark10
 Without a paid 3DMark / PCMark 10, the free Steam demos are used (DEMO="3dmark pcmark10" forces them).
 Env: PROTON_TOOL=proton_experimental  OSMESA=1 (blank launcher fix)  SKIP_3DMARK11=1  ASSUME_YES=1
-Telemetry is off by default. See docs/telemetry.md; HELPER_TELEMETRY=0 always disables it.
+Telemetry is enabled by default when configured. See docs/telemetry.md; HELPER_TELEMETRY=0 always disables it.
 EOF
 }
 

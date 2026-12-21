@@ -22,7 +22,7 @@ setup() {
   [[ $output != *secret-token-value* ]]
 }
 
-@test "disabled connection test explains opt in" {
+@test "disabled connection test explains how to re-enable reporting" {
   run "$ROOT/3dmark-helper.sh" telemetry test
   [ "$status" -eq 1 ]
   [[ $output == *disabled* ]]
