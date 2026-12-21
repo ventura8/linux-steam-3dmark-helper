@@ -32,6 +32,7 @@ flowchart LR
 | `scripts/build-thirdparty.sh` | Rebuilds `compat/wine*` from the pinned sources |
 | `lib/chorospatch.py` | Patch 3DMark's launcher so missing CPU instruction sets (no CPUID driver under Wine) don't block Time Spy / Night Raid |
 | `lib/appsettings.py` | Toggle SystemInfo scanning in 3DMark/PCMark `app-settings.json` |
+| `lib/telemetry.py` | Opt-in allowlisted command completion logs and optional Sentry SDK transport to Better Stack Errors; bounded delivery, no raw output |
 | `lib/launch-wrapper.sh` | Installed into the Steam folder; ends the prefix's Wine session after the game exe exits (SystemInfo scanner would keep it alive) |
 | `tests/` | Bats tests for VDF editing, GPU launch-option logic, Proton selection |
 
@@ -174,7 +175,7 @@ All integration is XDG/X11-generic: `.desktop` + hicolor icon (`StartupWMClass=s
 | **Align multiarch by source package** | An orphaned amd64 build (e.g. from a removed PPA) blocks every `:i386` package; downgrading one binary drags its siblings. |
 | **Start Steam with the desktop session env** | From SSH/TTY Steam lacks D-Bus/XDG vars and its UI never shows a window. |
 | **No title-bar hacks** | 3DMark is a borderless window by design; forcing decorations breaks rendering. Documented shortcuts instead. |
-| **Pure-Python helpers, no pip deps** | Works on a fresh install (Pillow only for icons; optional). |
+| **Pure-Python core helpers, no required pip deps** | Works on a fresh install (Pillow only for icons; optional). Better Stack Logs use the standard library; native Errors optionally use the official Sentry SDK in a private environment. |
 
 ## Steam flavours
 

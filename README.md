@@ -233,3 +233,9 @@ scripts/sync-version.py 0.3.0                                # bump; then CHANGE
 ```
 
 Releases: push a tag `vX.Y.Z` on `main`; CI checks it matches `VERSION`, runs the tests and publishes the tarball, the standalone script and `SHA256SUMS`. Dependabot keeps actions and dev tools up to date.
+
+## Optional error reporting and analytics
+
+Better Stack support is opt-in and off by default. It records safe command outcomes, diagnostic counts and
+durations, with separate native error grouping through an optional SDK. It never uploads CD keys or raw logs.
+See [setup, privacy, verification and analytics](docs/telemetry.md). `HELPER_TELEMETRY=0` always disables reporting.

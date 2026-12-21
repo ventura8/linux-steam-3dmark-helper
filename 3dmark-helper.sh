@@ -4,7 +4,7 @@
 # https://github.com/ventura8/linux-steam-3dmark-helper
 set -euo pipefail
 
-VERSION=0.6.6
+VERSION=0.7.0
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VDF="python3 $HERE/lib/vdfedit.py"
 
@@ -36,14 +36,61 @@ ok() { printf '  %s[ OK ]%s %s\n' "$C_G" "$C_0" "$*"; }
 bad() {
   printf '  %s[FAIL]%s %s\n' "$C_R" "$C_0" "$*"
   FAILS=$((FAILS + 1))
+  TELEMETRY_FAILURES=$((TELEMETRY_FAILURES + 1))
 }
-warn() { printf '  %s[WARN]%s %s\n' "$C_Y" "$C_0" "$*"; }
+warn() {
+  printf '  %s[WARN]%s %s\n' "$C_Y" "$C_0" "$*"
+  TELEMETRY_WARNINGS=$((TELEMETRY_WARNINGS + 1))
+}
 info() { printf '%s==>%s %s\n' "$C_B" "$C_0" "$*"; }
 die() {
   printf '%sERROR:%s %s\n' "$C_R" "$C_0" "$*" >&2
   exit 1
 }
 FAILS=0
+TELEMETRY_FAILURES=0
+TELEMETRY_WARNINGS=0
+TELEMETRY_LINE=0
+
+telemetry_python() {
+  local python="${XDG_DATA_HOME:-$HOME/.local/share}/linux-steam-3dmark-helper/telemetry-venv/bin/python"
+  if [[ -x $python ]]; then "$python" -I "$HERE/lib/telemetry.py" "$@"; else python3 -I "$HERE/lib/telemetry.py" "$@"; fi
+}
+
+telemetry_exit() {
+  local status=$?
+  trap - EXIT ERR
+  # Never capture BASH_COMMAND, arguments, stdout/stderr, paths or environment.
+  # A single bounded report per invocation; preserve the original exit status.
+  if [[ ${HELPER_TELEMETRY:-} != 0 ]]; then
+    telemetry_python emit "$TELEMETRY_COMMAND" "$TELEMETRY_APP" "$TELEMETRY_VERSION" "$status" \
+      "$(((SECONDS - TELEMETRY_START) * 1000))" "$TELEMETRY_FAILURES" "$TELEMETRY_WARNINGS" "$TELEMETRY_LINE" \
+      </dev/null >/dev/null 2>&1 || true
+  fi
+  exit "$status"
+}
+
+telemetry_start() {
+  TELEMETRY_COMMAND=$1
+  TELEMETRY_VERSION=$VERSION
+  TELEMETRY_APP=${2:-}
+  # Normalize before passing to the reporter; never pass a key or unknown argument.
+  case $TELEMETRY_APP in
+    3dmark | 3dmark11 | pcmark10 | 3dmark-demo | pcmark10-demo) ;;
+    223850) TELEMETRY_APP=3dmark ;;
+    205270) TELEMETRY_APP=3dmark11 ;;
+    524390) TELEMETRY_APP=pcmark10 ;;
+    231350) TELEMETRY_APP=3dmark-demo ;;
+    524410) TELEMETRY_APP=pcmark10-demo ;;
+    *) TELEMETRY_APP= ;;
+  esac
+  TELEMETRY_START=$SECONDS
+  set -E
+  trap 'if [[ $TELEMETRY_LINE == 0 ]]; then TELEMETRY_LINE=$LINENO; fi' ERR
+  trap telemetry_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
 ASSUME_YES=${ASSUME_YES:-1} # automagic by default; --ask to confirm each step
 confirm() {
   [[ $ASSUME_YES == 1 ]] && return 0
@@ -1516,9 +1563,11 @@ Usage: $0 [--ask] <command> [args]   (default: fully automatic)
   titlebar                real title bars on KDE (KWin rule) and LXQt (Openbox / labwc rule)
   shortcuts               add 3DMark / 3DMark 11 to the app menu with proper icons
   logs                    bundle diagnostics into ~/3dmark-helper-logs-*.tar.gz
+  telemetry status|test   inspect opt-in telemetry or send a synthetic connection test
 Apps: 3dmark, 3dmark11, pcmark10
 Without a paid 3DMark / PCMark 10, the free Steam demos are used (DEMO="3dmark pcmark10" forces them).
 Env: PROTON_TOOL=proton_experimental  OSMESA=1 (blank launcher fix)  SKIP_3DMARK11=1  ASSUME_YES=1
+Telemetry is off by default. See docs/telemetry.md; HELPER_TELEMETRY=0 always disables it.
 EOF
 }
 
@@ -1534,6 +1583,12 @@ main() {
   local c=${1:-install}
   shift || true
   case $c in
+    install | doctor | deps | install-steam | login | install-apps | setup | prefix | key | launch-options | logs | tests | systeminfo | shortcuts | titlebar | headless)
+      telemetry_start "$c" "${1:-}"
+      ;;
+  esac
+  case $c in
+    telemetry) telemetry_python "${1:-status}" "$VERSION" ;;
     install) cmd_install ;;
     doctor) cmd_doctor ;;
     deps) cmd_deps ;;

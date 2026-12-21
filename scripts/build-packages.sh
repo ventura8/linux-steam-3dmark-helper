@@ -25,6 +25,9 @@ find "$share/compat" -type f ! -name '*.dll' ! -name '*.so' ! -path '*/wine*/*' 
 find "$share" -type d -empty -delete
 ln -s "../share/$pkg/3dmark-helper.sh" "$root/usr/bin/3dmark-helper"
 cp README.md ARCHITECTURE.md CHANGELOG.md LICENSE "$root/usr/share/doc/$pkg/"
+mkdir -p "$share/docs" "$root/usr/share/doc/$pkg/docs"
+cp docs/telemetry.md "$share/docs/"
+cp docs/telemetry.md "$root/usr/share/doc/$pkg/docs/"
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
 chmod 755 "$share/3dmark-helper.sh" "$share/lib/"*.sh "$share/lib/"*.py
